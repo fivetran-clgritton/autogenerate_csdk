@@ -39,8 +39,44 @@ The API connectors (AfterShip, EasyPost, Rillet, Omnia, Jobber, Moz, Degreed, La
 | Zone | `us-central1-a` |
 | Project | `internal-sales` |
 | Machine | `n2-standard-8` (8 vCPU, 32GB RAM) |
-| Data disk | `sdk-test-data` — 500GB SSD at `/mnt/data` |
+| Data disk | `sdk-test-data` — 500GB SSD at `/mnt/data`, created with `auto-delete=no` |
 | Firewall | `sdk-test-db-ports` (DB ports + 8563 + 52773, allowlisted source IPs only), `sdk-test-ssh` (22) |
+
+**Required GCP labels** (`internal-sales` is a non-production account; Cloud Custodian deletes untagged VMs within 7 days of creation — no grace period if the VM is older than 7 days when a tag goes missing):
+
+| Label | Value |
+|-------|-------|
+| `ft_service` | `shared` |
+| `department` | `customer_solutions_group` |
+| `team` | `solution_architects` |
+| `owner` | `cherillin_gritton` (GCP format: `firstname_lastname`, no `@` or `.`) |
+| `expires_on` | `yyyy-mm-dd`, max 1 year from today. Set to `2027-12-01`; extend before it lapses. |
+| `shutdown_offhours_timezone` | `est` (stops Mon–Fri 22:00, starts 08:00 ET) |
+
+The data disk survives VM recreation (created with `auto-delete=no`) and must carry the same labels. Static IP (`sdk-test-dbs-ip`) and firewall rules (`sdk-test-ssh`, `sdk-test-db-ports`) also survive VM deletion. When recreating the VM:
+
+```bash
+gcloud compute instances create sdk-test-dbs \
+  --project=internal-sales --zone=us-central1-a \
+  --machine-type=n2-standard-8 \
+  --image-family=debian-12 --image-project=debian-cloud \
+  --boot-disk-size=50GB --boot-disk-type=pd-ssd \
+  --disk="name=sdk-test-data,auto-delete=no" \
+  --address=sdk-test-dbs-ip --network-tier=PREMIUM \
+  --tags=sdk-test-db-server \
+  --no-service-account --no-scopes \
+  --labels="ft_service=shared,department=customer_solutions_group,team=solution_architects,owner=cherillin_gritton,expires_on=YYYY-MM-DD,shutdown_offhours_timezone=est" \
+  --metadata-from-file=startup-script=vm-startup.sh
+```
+
+If the data disk was also deleted, recreate it first:
+
+```bash
+gcloud compute disks create sdk-test-data \
+  --project=internal-sales --zone=us-central1-a \
+  --size=500GB --type=pd-ssd \
+  --labels="ft_service=shared,department=customer_solutions_group,team=solution_architects,owner=cherillin_gritton,expires_on=YYYY-MM-DD"
+```
 
 SSH from a laptop:
 ```bash
