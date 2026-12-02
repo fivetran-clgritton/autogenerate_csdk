@@ -84,3 +84,25 @@ The tests need no database or Snowflake account.
   deleted after the last full load shows up as an extra row in Snowflake. This is expected.
 - Only H2 has an independent table inventory.
 - Floats are compared to 15 significant digits.
+
+## Insert / update / delete test (`mutation`)
+
+`python -m verify mutation <action> --config <config>` tests change capture with two small tables
+that it creates next to the FTTest tables in each source: `FTMUT_INC` (incremental, on
+`updated_at`) and `FTMUT_FULL` (no cursor column, so full reload). Run one Fivetran sync after
+every action that changes the source.
+
+| Action | What it does |
+|---|---|
+| `setup` | creates the tables and adds the baseline rows that are missing |
+| `check-baseline` | Snowflake holds the baseline |
+| `mutate` | inserts (one at exactly the stored cursor), updates (with and without a new `updated_at`, and of the NULL-cursor row) and deletes |
+| `check-mutated` | each expectation is PASS, FAIL or KNOWN |
+| `reset` | puts the baseline back (changed rows get a newer `updated_at`, because an incremental sync never goes back to an older cursor) |
+| `check-reset` | Snowflake is back to the baseline |
+
+`setup`, `mutate` and `reset` print their SQL and change nothing unless `--apply` is given. KNOWN
+is a documented limitation of an incremental sync: an update that does not change `updated_at` is
+missed, and a row deleted from an incremental table stays in the destination. `mutate` saves a
+tag in `mutation-state.json` (`--state`) that is part of every new value, so a leftover from an
+earlier run cannot satisfy a later check.
