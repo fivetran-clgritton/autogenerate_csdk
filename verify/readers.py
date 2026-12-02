@@ -84,6 +84,7 @@ class JdbcReader(Reader):
 
     binary_types = frozenset()
     collection_types = frozenset()
+    read_only = True  # writers.py turns this off
 
     def _url(self) -> str:
         raise NotImplementedError
@@ -96,7 +97,7 @@ class JdbcReader(Reader):
         properties.setProperty("user", self.config.get("username") or "")
         properties.setProperty("password", self.config.get("password") or "")
         self.conn = manager.getConnection(self._url(), properties)
-        self.conn.setReadOnly(True)
+        self.conn.setReadOnly(self.read_only)
 
     def close(self):
         self.conn.close()
@@ -259,6 +260,7 @@ class MimerReader(Reader):
         "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
     )
     system_schemas = frozenset({"information_schema", "system", "definition_schema", "mimer"})
+    read_only = True  # writers.py turns this off
 
     def open(self):
         import mimerpy
@@ -277,7 +279,7 @@ class MimerReader(Reader):
             dsn=database,
             user=self.config.get("username") or "SYSADM",
             password=self.config["password"],
-            readonly=True,
+            readonly=self.read_only,
         )
 
     def close(self):

@@ -3,6 +3,9 @@
 dump             read a source with the connector's own code and write a dump file
 run              compare sources (live, or from dump files) with Snowflake
 check-snowflake  connect to Snowflake and list the destination schemas of each connector
+mutation         insert/update/delete test on two small test tables (see mutation.py); the action
+                 is setup, mutate, reset, check-baseline, check-mutated or check-reset. The
+                 actions that change the source print their SQL and do nothing without --apply.
 """
 
 import argparse
@@ -125,11 +128,100 @@ def cmd_check_snowflake(args, config):
         connection.close()
 
 
+MUTATION_ACTIONS = ("setup", "mutate", "reset", "check-baseline", "check-mutated", "check-reset")
+
+
+def _load_state(path: str) -> dict:
+    try:
+        with open(path) as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return {}
+
+
+def _mutation_write(args, config, names):
+    from . import mutation as mut
+    from .writers import WRITERS
+
+    state = _load_state(args.state)
+    prestart_jvm([config["connectors"][n]["source_config"] for n in names])
+    failed = False
+    for name in names:
+        with open(config["connectors"][name]["source_config"]) as handle:
+            source_config = json.load(handle)
+        writer = WRITERS[name](source_config)
+        writer.open()
+        try:
+            scenario = mut.Scenario(writer, mut.DIALECTS[name], dry_run=not args.apply)
+            getattr(scenario, args.action)()
+            if args.action == "mutate" and args.apply:
+                state[name] = scenario.tag
+            print(f"== {name}: {args.action} ({'applied' if args.apply else 'dry run'})")
+            for sql in scenario.log:
+                print(f"  {sql}")
+        except Exception as error:  # one database must not stop the others
+            failed = True
+            print(f"== {name}: {args.action} FAILED: {type(error).__name__}: {str(error)[:300]}")
+        finally:
+            writer.close()
+    if args.action == "mutate" and args.apply:
+        with open(args.state, "w") as handle:
+            json.dump(state, handle, indent=1)
+    return 1 if failed else 0
+
+
+def _mutation_check(args, config, names):
+    from . import mutation as mut
+
+    phase = args.action.split("-", 1)[1]
+    state = _load_state(args.state)
+    connection = connect(config["snowflake"])
+    exit_code = 0
+    try:
+        side = SnowflakeSide(connection, config["snowflake"]["database"])
+        for name in names:
+            dialect = mut.DIALECTS[name]
+            schema = config["connectors"][name]["connection_schema"]
+            inc = mut.snowflake_rows(side, schema, dialect, dialect.inc)
+            full = mut.snowflake_rows(side, schema, dialect, dialect.full)
+            if inc is None or full is None:
+                print(f"== {name}: {phase}: FAIL the test tables are not in Snowflake yet")
+                exit_code = 1
+                continue
+            if phase == "mutated" and name not in state:
+                print(f"== {name}: mutated: FAIL no tag in {args.state}; was `mutate --apply` run?")
+                exit_code = 1
+                continue
+            results = mut.CHECKS[phase](inc, full, dialect.inc, dialect.full, state.get(name, ""))
+            counts = mut.summarize(results)
+            print(f"== {name}: {phase}: {counts[mut.PASS]} pass, {counts[mut.FAIL]} fail, "
+                  f"{counts[mut.KNOWN]} known")
+            for item in results:
+                if item.status != mut.PASS or args.verbose:
+                    note = f"  [{item.detail}]" if item.detail else ""
+                    print(f"  {item.status:<5} {item.table}: {item.name}{note}")
+            if counts[mut.FAIL]:
+                exit_code = 1
+    finally:
+        connection.close()
+    return exit_code
+
+
+def cmd_mutation(args, config):
+    if args.action not in MUTATION_ACTIONS:
+        sys.exit(f"mutation needs an action: one of {', '.join(MUTATION_ACTIONS)}")
+    names = _selected(config, args.connector)
+    if args.action.startswith("check-"):
+        return _mutation_check(args, config, names)
+    return _mutation_write(args, config, names)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m verify", description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
-    parser.add_argument("command", choices=["dump", "run", "check-snowflake"])
+    parser.add_argument("command", choices=["dump", "run", "check-snowflake", "mutation"])
+    parser.add_argument("action", nargs="?", help="mutation: " + ", ".join(MUTATION_ACTIONS))
     parser.add_argument(
         "--config", required=True, help="path to the verify config JSON (kept outside the repo)"
     )
@@ -146,6 +238,13 @@ def main(argv=None) -> int:
         "--out", help="dump: folder for dump files; run: folder for report.md and report.json"
     )
     parser.add_argument("--max-rows", type=int, help="largest table to compare row by row")
+    parser.add_argument(
+        "--apply", action="store_true", help="mutation: really change the source (default: print)"
+    )
+    parser.add_argument(
+        "--state", default="mutation-state.json", help="mutation: file that keeps each run's tag"
+    )
+    parser.add_argument("--verbose", action="store_true", help="mutation: also list passing checks")
     args = parser.parse_args(argv)
     warnings.filterwarnings("ignore", category=FutureWarning, module=r"snowflake\..*")
     config = _load_config(args.config)
@@ -155,6 +254,8 @@ def main(argv=None) -> int:
         return cmd_dump(args, config) or 0
     if args.command == "run":
         return cmd_run(args, config)
+    if args.command == "mutation":
+        return cmd_mutation(args, config)
     return cmd_check_snowflake(args, config) or 0
 
 
