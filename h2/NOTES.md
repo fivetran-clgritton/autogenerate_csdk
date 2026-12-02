@@ -131,6 +131,8 @@ Edge values checked: max BIGINT, 40-digit NUMERIC, `1.5E+300` DECFLOAT, `-0.0001
 
 ## Tests run (test schema `FTTEST`)
 
+> The edge-case tables below were first built by hand. `edge_tables/h2/build_edge_tables.py` rebuilds them (new row data; see `edge_tables/h2/README.md` for what could not be reproduced as written), and `edge_tables/h2/scenarios_rewrite.py` runs the 12 scenarios against the rewritten connector. Results of 2026-12-02: `edge_tables/README.md`.
+
 Tables: `TYPESDEMO` (every column type, nullable cursor with NULLs), `COMPOSITEPK` (3-column
 string/int key with mixed-case and non-ASCII values), `NOPK`, `"MixedCase"` (quoted mixed-case
 table and column names, case-sensitive string PK `k1`/`K1`), `NUMTEST`, `TIES` (11 rows, cursor
