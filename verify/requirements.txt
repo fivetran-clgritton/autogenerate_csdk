@@ -1,0 +1,10 @@
+snowflake-connector-python
+keyring
+cryptography
+pytest
+# Source drivers: only the ones for the connectors you read live (the connectors' own requirements)
+fivetran-connector-sdk==3.1.2
+jpype1==1.7.1     # h2, cubrid
+pyexasol==4.1.0   # exasol
+mimerpy           # mimer (needs Mimer's native client library, e.g. on the test VM)
+sqlalchemy-iris   # iris

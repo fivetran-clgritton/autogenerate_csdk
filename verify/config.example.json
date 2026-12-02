@@ -1,0 +1,43 @@
+{
+  "snowflake": {
+    "account": "ORG-ACCOUNT",
+    "user": "YOUR_LOGIN_NAME",
+    "role": "YOUR_ROLE",
+    "warehouse": "YOUR_WAREHOUSE",
+    "database": "YOUR_DATABASE",
+    "authenticator": "externalbrowser",
+    "cache_sso_token": true
+  },
+  "options": {
+    "max_rows": 1000000,
+    "sample": 10,
+    "ignore": []
+  },
+  "connectors": {
+    "h2": {
+      "connection_schema": "auto_h2",
+      "source_config": "/path/to/h2.config.json"
+    },
+    "exasol": {
+      "connection_schema": "auto_exasol",
+      "source_config": "/path/to/exasol.config.json"
+    },
+    "cubrid": {
+      "connection_schema": "auto_cubrid",
+      "source_config": "/path/to/cubrid.config.json"
+    },
+    "mimer": {
+      "connection_schema": "auto_mimer",
+      "source_config": "/path/to/mimer.config.json"
+    },
+    "iris": {
+      "connection_schema": "auto_iris",
+      "source_config": "/path/to/iris.config.json",
+      "options": {
+        "single_precision": [
+          "FTTest.typesdemo.c_real"
+        ]
+      }
+    }
+  }
+}

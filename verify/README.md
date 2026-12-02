@@ -1,0 +1,86 @@
+# verify: source vs Snowflake
+
+Checks that what a database connector read from its source is what reached Snowflake. For every
+table the connector syncs it compares row counts and then every row, matched on the primary key,
+value by value.
+
+```
+python -m verify run   --config <config.json> [--connector h2 ...] [--out <report dir>]
+python -m verify dump  --config <config.json> --connector h2 --out <dump dir>
+python -m verify run   --config <config.json> --dump-dir <dump dir> --out <report dir>
+python -m verify check-snowflake --config <config.json>
+```
+
+`run` exits 1 if any table FAILS, so it can gate a pipeline.
+
+## How it works
+
+1. **Source side.** The harness imports the connector (`<name>/connector.py`) and uses its own
+   `_connect`, `_discover`, `_table_ref` and `_query`. So it checks exactly the tables, primary keys
+   and columns the connector syncs, and needs no second set of drivers. An independent catalog query
+   (`inventory_sql`) finds tables the connector leaves out (reported as WARN; only H2 has one so far).
+2. **Snowflake side.** One connection per run. Authentication is `externalbrowser` (SSO),
+   `key_pair` or `password`, chosen in the config.
+3. **Name mapping.** Source names become Snowflake names with Fivetran's snake-case rules
+   (`verify/naming.py`). A name that only matches ignoring case and underscores is matched, and
+   noted in the report, so a wrong rule is visible.
+4. **Comparison.** Each value is converted to a canonical text by the type of the Snowflake column
+   (`verify/canon.py`): `5.00` equals `5`, `2024-06-01 12:00:00+02` equals the UTC timestamp,
+   `NULL` is not an empty string. Rows flagged `_FIVETRAN_DELETED` are counted but not compared.
+
+Not reported as failures, because they are not connector defects: an empty table (Fivetran creates
+no data columns for it), a column that is NULL in every source row (Fivetran creates no column),
+and names that collide once Fivetran has converted them (`coll_ide` and `coll-ide` both become
+`COLL_IDE`; one destination table or column can hold only one of them, so they are WARN and not
+compared). A JSON `null` literal and SQL NULL are treated as equal, because Fivetran stores both as
+NULL.
+
+Results per table: **PASS**, **FAIL** (missing table or column, count differs, missing, extra,
+changed or duplicate rows), **WARN** (compared by count only because the table is larger than
+`max_rows`; table in the source that is not synced; Snowflake table with no source), **SKIP**
+(listed in `ignore`). A report is written as `report.md` and `report.json`.
+
+## Reading a source on the VM, comparing on a laptop
+
+Some sources can only be read where their driver is: Mimer needs its native client library, and H2
+and CUBRID need a JDBC jar. Read them where the drivers are, copy the file, and compare anywhere:
+
+```
+# on the test VM
+python -m verify dump --config verify.json --connector mimer --out dumps/
+# on a machine that can log in to Snowflake
+python -m verify run  --config verify.json --connector mimer --dump-dir dumps/ --out reports/
+```
+
+## Config
+
+Copy `config.example.json` to a file **outside the repo** (this repo is public). It holds the
+Snowflake account and login, and for each connector its Snowflake schema prefix
+(`connection_schema`, e.g. `auto_h2`) and the path to the connector's own configuration file. Real
+passwords stay in those files, in environment variables, or in the SSO session; never here.
+
+`options` (set globally, or per connector under its own `options`): `max_rows` (largest table
+compared row by row, default 1,000,000), `sample` (how many example differences to show), `ignore`
+(`SCHEMA.TABLE` or `SCHEMA.TABLE.COLUMN`, case-insensitive, for differences you have decided to
+accept), and `single_precision` (columns of 4-byte REAL type, named `SCHEMA.TABLE.COLUMN`, that are
+compared at 7 digits). The harness finds single-precision columns itself when the source catalog
+says `real`, but IRIS reports REAL as `double`, so its REAL columns must be listed here.
+
+## Install and test
+
+```
+pip install -r verify/requirements.txt
+python -m pytest verify/tests
+```
+
+The tests need no database or Snowflake account.
+
+## Limits of this version
+
+- Tables above `max_rows` are checked by count only.
+- Type checks (the Snowflake type each source type produced) and the change-and-resync test
+  (insert, update, delete in the source, sync, compare) are not built yet.
+- Deleted source rows never reach Snowflake (the connectors do not propagate deletes), so a row
+  deleted after the last full load shows up as an extra row in Snowflake. This is expected.
+- Only H2 has an independent table inventory.
+- Floats are compared to 15 significant digits.
