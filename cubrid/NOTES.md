@@ -72,6 +72,8 @@ driver throws while fetching the batch).
 
 ## Tests run (all with `fivetran debug --naming SOURCE`, test schema `FTTEST`)
 
+> The edge-case tables below were first built by hand. `edge_tables/cubrid/build_edge_tables.py` rebuilds them (new row data; see `edge_tables/cubrid/README.md` for what could not be reproduced as written), and `edge_tables/cubrid/scenarios_rewrite.py` runs the 12 scenarios against the rewritten connector. Results of 2026-12-02: `edge_tables/README.md`.
+
 Edge-case tables: `typesdemo` (every type above, NULLs, 38-digit NUMERIC, zero NUMERIC, year 0001,
 millisecond values below 100), `strpk` (VARCHAR `utf8_en_ci` key, mixed case, `'ü'`, NULL cursors,
 tied cursors), `compositepk` (INT + VARCHAR), `nopk`, `fullreload` (no cursor), `batchtest`

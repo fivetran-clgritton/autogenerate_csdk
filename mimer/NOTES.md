@@ -72,6 +72,8 @@ Other quirks:
 
 ## Tests run
 
+> The edge-case tables below were first built by hand. `edge_tables/mimer/build_edge_tables.py` rebuilds them (new row data; see `edge_tables/mimer/README.md` for what could not be reproduced as written), and `edge_tables/mimer/scenarios_rewrite.py` runs the 12 scenarios against the rewritten connector. Results of 2026-12-02: `edge_tables/README.md`.
+
 Test objects live in schema `FTTest`, in a databank `FTTESTDB` created for them (they are not part
 of the seeded data). Tables: `typesdemo` (every type above, 2 rows with NULL cursor), `strpk`
 (NVARCHAR key with mixed case, unicode, spaces), `compositepk` (VARCHAR+INT), `nopk`, `t9`

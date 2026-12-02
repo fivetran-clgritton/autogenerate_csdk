@@ -85,6 +85,8 @@ emails, status words) were not affected, so the comparison still holds.
 
 ## Tests run (test schema `FTTEST`)
 
+> The edge-case tables below were first built by hand. `edge_tables/exasol/build_edge_tables.py` rebuilds them (new row data; see `edge_tables/exasol/README.md` for what could not be reproduced as written), and `edge_tables/exasol/scenarios_rewrite.py` runs the 12 scenarios against the rewritten connector. Results of 2026-12-02: `edge_tables/README.md`.
+
 Tables: `TYPESDEMO` (every Exasol type, plus a row with a NULL cursor), `STRPK` (string PK with
 quotes, braces and unicode, `TIMESTAMP(9)` cursor with nanosecond ties), `COMPOSITEPK` (no cursor,
 so full reload), `NOPK` (must be skipped), `odd "name" {x}` (quotes and braces in the table name,
