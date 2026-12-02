@@ -61,3 +61,23 @@ def test_rows_and_counts_come_from_the_reader(live):
 def test_inventory_lists_unsynced_tables_only_in_synced_schemas(live):
     # NOPK is in a schema the connector syncs; SYSTEM_TABLE is in a schema it does not touch
     assert live.inventory() == [("FTTEST", "NOPK"), ("FTTEST", "ORDERS")]
+
+
+def _split_connector(folder, table):
+    folder.mkdir()
+    (folder / "settings.py").write_text(f"TABLE = {table!r}\n")
+    (folder / "connector.py").write_text(
+        "from settings import TABLE\n\n"
+        "def schema(configuration):\n"
+        "    return [{'schema': 'S', 'table': TABLE, 'primary_key': ['ID']}]\n"
+    )
+    return str(folder / "connector.py")
+
+
+def test_connectors_split_into_modules_load_without_sharing_sibling_names(tmp_path):
+    from verify.sources import _load_module
+
+    first = _split_connector(tmp_path / "a", "FIRST")
+    second = _split_connector(tmp_path / "b", "SECOND")
+    assert _load_module(first).schema({})[0]["table"] == "FIRST"
+    assert _load_module(second).schema({})[0]["table"] == "SECOND"  # not a cached `settings`

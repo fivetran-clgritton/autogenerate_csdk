@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -53,10 +54,28 @@ def prestart_jvm(config_paths: list):
 
 
 def _load_module(path: str):
+    """Load a deployed connector.py. The connector may import sibling modules (settings, sync, ...)
+    by bare name, and every connector has siblings of the same names, so the folder goes on
+    sys.path only while loading and those names are dropped from sys.modules before and after."""
+    folder = os.path.dirname(os.path.abspath(path))
+    siblings = {
+        os.path.splitext(f)[0] for f in os.listdir(folder) if f.endswith(".py") and f != "connector.py"
+    }
+
+    def forget():
+        for sibling in siblings:
+            sys.modules.pop(sibling, None)
+
     name = "verify_connector_" + re.sub(r"\W", "_", path)
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    forget()
+    sys.path.insert(0, folder)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(folder)
+        forget()
     return module
 
 
