@@ -247,7 +247,9 @@ class ExasolReader(Reader):
 
     @staticmethod
     def _base_type(kind) -> str:
-        return re.split(r"[ (]", str(kind or ""), maxsplit=1)[0].lower()
+        """'TIMESTAMP(3) WITH LOCAL TIME ZONE' -> 'timestamp with local time zone' (the zone words
+        matter to the type check, so only the parenthesised sizes are dropped)."""
+        return " ".join(re.sub(r"\(.*?\)", "", str(kind or "")).lower().split())
 
 
 class MimerReader(Reader):

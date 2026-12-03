@@ -258,3 +258,42 @@ def test_single_precision_columns_can_be_named_in_the_config():
         {"single_precision": ["fttest.mixedcase.r"]},
     ).tables[0]
     assert plain.status == FAIL and named.status == PASS
+
+
+def _typed_source_and_snowflake(snowflake_kind, source_type="varchar"):
+    source = _source([("1", "t")])
+    source.types = {"ID": "integer", "NAME": source_type}
+    catalog = {
+        ("AUTO_X_FTTEST", "MIXED_CASE"): [
+            ("ID", "int"),
+            ("NAME", snowflake_kind),
+            ("_FIVETRAN_DELETED", "bool"),
+        ]
+    }
+    value = True if snowflake_kind == "bool" else "t"
+    snowflake = FakeSnowflake(catalog, {("AUTO_X_FTTEST", "MIXED_CASE"): [(1, value, False)]})
+    return source, snowflake
+
+
+def _table(result):
+    return next(t for t in result.tables if t.name == "FTTEST.MixedCase")
+
+
+def test_a_text_column_that_snowflake_typed_boolean_fails_even_though_the_values_match():
+    source, snowflake = _typed_source_and_snowflake("bool")
+    table = _table(verify_connector("x", "auto_x", source, snowflake, "^AUTO_X_.*"))
+    assert table.differences.ok  # 't' and TRUE are the same value once both sides are canonical
+    assert table.status == FAIL
+    assert any("NAME is varchar in the source and bool in Snowflake" in n for n in table.notes)
+
+
+def test_a_text_column_that_stays_text_passes_the_type_check():
+    source, snowflake = _typed_source_and_snowflake("text")
+    assert _table(verify_connector("x", "auto_x", source, snowflake, "^AUTO_X_.*")).status == PASS
+
+
+def test_the_config_can_accept_a_known_type_difference():
+    source, snowflake = _typed_source_and_snowflake("bool")
+    options = {"accept_types": {"FTTEST.MixedCase.NAME": ["bool"]}}
+    table = _table(verify_connector("x", "auto_x", source, snowflake, "^AUTO_X_.*", options))
+    assert table.status == PASS

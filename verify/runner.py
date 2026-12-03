@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from .compare import TableData, compare_rows
 from .naming import destination_schema, fivetran_name, fuzzy_key
+from .typecheck import DELIVERED_AS_TEXT, MISMATCH, NOT_CHECKED, check_table
 
 PASS, FAIL, WARN, SKIP = "PASS", "FAIL", "WARN", "SKIP"
 DEFAULT_MAX_ROWS = 1_000_000
@@ -90,6 +91,7 @@ def verify_connector(
     sample = options.get("sample", 10)
     ignore = {s.lower() for s in options.get("ignore", [])}
     declared = {s.lower() for s in options.get("single_precision", [])}
+    accept_types = {k.lower(): v for k, v in options.get("accept_types", {}).items()}
     result = ConnectorResult(name)
 
     catalog = snowflake.catalog(schema_pattern)
@@ -146,6 +148,7 @@ def verify_connector(
                 sample,
                 name,
                 declared,
+                accept_types,
             )
         except Exception as error:  # one broken table must not hide the results of the others
             outcome.fail(f"error while comparing: {type(error).__name__}: {str(error)[:300]}")
@@ -208,6 +211,30 @@ def _map_columns(table, dest_names, outcome, ignore):
     return column_map, missing
 
 
+def _check_types(table, source, column_map, kinds, outcome, accept_types):
+    """Compare each column's source type with the kind of the Snowflake column (typecheck.py)."""
+    if not hasattr(source, "column_types"):
+        return
+    accepted = {
+        c: accept_types[f"{table.key}.{c}".lower()]
+        for c in column_map
+        if f"{table.key}.{c}".lower() in accept_types
+    }
+    unchecked = []
+    for column, source_type, kind, finding in check_table(
+        source.column_types(table), column_map, kinds, accepted
+    ):
+        text = f"type: {column} is {source_type} in the source and {kind} in Snowflake"
+        if finding == MISMATCH:
+            outcome.fail(text)
+        elif finding == DELIVERED_AS_TEXT:
+            outcome.warn(text + " (delivered as text)")
+        elif finding == NOT_CHECKED:
+            unchecked.append(f"{column} ({source_type})")
+    if unchecked:
+        outcome.notes.append("type: not checked, type not recognised: " + ", ".join(unchecked))
+
+
 def _verify_table(
     table,
     source,
@@ -220,6 +247,7 @@ def _verify_table(
     sample,
     connector,
     declared=frozenset(),
+    accept_types=None,
 ):
     schema, dest_table = target
     dest_names = [c for c, _ in dest_columns]
@@ -244,6 +272,8 @@ def _verify_table(
             f"primary key column(s) {pk_missing} cannot be mapped; rows were not compared"
         )
         return
+
+    _check_types(table, source, column_map, kinds, outcome, accept_types or {})
 
     if max(outcome.source_count, outcome.destination_count) > max_rows:
         outcome.mode = "counts"

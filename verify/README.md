@@ -66,6 +66,17 @@ accept), and `single_precision` (columns of 4-byte REAL type, named `SCHEMA.TABL
 compared at 7 digits). The harness finds single-precision columns itself when the source catalog
 says `real`, but IRIS reports REAL as `double`, so its REAL columns must be listed here.
 
+**Type check.** Values are compared after both sides are converted by the kind of the Snowflake
+column, so a text column that Snowflake typed BOOLEAN or NUMBER would still compare equal. The
+type check (`typecheck.py`) closes that gap: it classifies each source column's catalog type by
+name (text, integer, decimal, float, boolean, date, timestamp, binary, ...) and fails the table when
+Snowflake gave the column another kind. A column delivered as text that is not text in the source
+(a wide DECIMAL, a TIME) is a WARN, not a FAIL, because no information is lost. Types it does not
+recognise are listed as "not checked". A known, explained difference is accepted with the option
+`accept_types`: `{"SCHEMA.TABLE.COLUMN": ["binary"]}`, case-insensitive, naming the Snowflake
+kinds that are fine for that column (kinds: int, decimal, float, bool, date, ts_ntz, ts_tz, time,
+binary, variant, text).
+
 ## Install and test
 
 ```

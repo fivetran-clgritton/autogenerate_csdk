@@ -6,6 +6,7 @@ check-snowflake  connect to Snowflake and list the destination schemas of each c
 mutation         insert/update/delete test on two small test tables (see mutation.py); the action
                  is setup, mutate, reset, check-baseline, check-mutated or check-reset. The
                  actions that change the source print their SQL and do nothing without --apply.
+strings          create/check/drop one table of text values that look like other types (strings.py)
 """
 
 import argparse
@@ -216,11 +217,57 @@ def cmd_mutation(args, config):
     return _mutation_write(args, config, names)
 
 
+def cmd_strings(args, config):
+    from . import strings as strs
+    from .writers import WRITERS
+
+    if args.action not in ("setup", "drop", "check"):
+        sys.exit("strings needs an action: setup, drop or check")
+    names = _selected(config, args.connector)
+    failed = False
+    if args.action == "check":
+        connection = connect(config["snowflake"])
+        try:
+            side = SnowflakeSide(connection, config["snowflake"]["database"])
+            for name in names:
+                found = strs.check(
+                    side, config["connectors"][name]["connection_schema"], strs.DIALECTS[name]
+                )
+                if found is None:
+                    print(f"== {name}: FAIL the FTSTR table is not in Snowflake yet")
+                    failed = True
+                    continue
+                print(f"== {name}: {sum(f.ok for f in found)} of {len(found)} columns stay text")
+                for item in found:
+                    print(f"  {'PASS' if item.ok else 'FAIL'}  {item.column}  {item.detail}")
+                failed = failed or not all(f.ok for f in found)
+        finally:
+            connection.close()
+        return 1 if failed else 0
+    prestart_jvm([config["connectors"][n]["source_config"] for n in names])
+    for name in names:
+        with open(config["connectors"][name]["source_config"]) as handle:
+            source_config = json.load(handle)
+        writer = WRITERS[name](source_config)
+        writer.open()
+        try:
+            log = strs.run(args.action, writer, strs.DIALECTS[name], dry_run=not args.apply)
+            print(f"== {name}: {args.action} ({'applied' if args.apply else 'dry run'})")
+            for sql in log:
+                print(f"  {sql}")
+        except Exception as error:  # one database must not stop the others
+            failed = True
+            print(f"== {name}: {args.action} FAILED: {type(error).__name__}: {str(error)[:300]}")
+        finally:
+            writer.close()
+    return 1 if failed else 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m verify", description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
-    parser.add_argument("command", choices=["dump", "run", "check-snowflake", "mutation"])
+    parser.add_argument("command", choices=["dump", "run", "check-snowflake", "mutation", "strings"])
     parser.add_argument("action", nargs="?", help="mutation: " + ", ".join(MUTATION_ACTIONS))
     parser.add_argument(
         "--config", required=True, help="path to the verify config JSON (kept outside the repo)"
@@ -256,6 +303,8 @@ def main(argv=None) -> int:
         return cmd_run(args, config)
     if args.command == "mutation":
         return cmd_mutation(args, config)
+    if args.command == "strings":
+        return cmd_strings(args, config)
     return cmd_check_snowflake(args, config) or 0
 
 
