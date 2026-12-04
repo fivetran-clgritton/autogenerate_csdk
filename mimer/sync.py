@@ -98,7 +98,9 @@ def _build_select_sql(
     spec: dict, plan: dict, order_columns: list, conditions: list, params: list, after
 ) -> tuple:
     """
-    Build the SELECT of one read, ordered by order_columns, and its bind values.
+    Build the SELECT of one read, ordered by order_columns, and its bind values. A table without a
+    primary key has no unique order to continue from, so it gets no keyset condition; it is read
+    in one pass, ordered only by the cursor column (if any).
     Args:
         spec: the table spec built by discover.
         plan: the plan built by _build_read_plan.
@@ -111,13 +113,15 @@ def _build_select_sql(
     """
     where = list(conditions)
     query_params = list(params)
-    if after is not None:
+    if after is not None and spec["primary_key"]:
         where.append(build_keyset_condition(order_columns, after, query_params))
     sql = f"SELECT {', '.join(plan['select_list'])} FROM {get_table_ref(spec)}"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    order_by = ", ".join(quote_identifier(column["name"]) for column in order_columns)
-    return f"{sql} ORDER BY {order_by}", query_params
+    if order_columns:
+        order_by = ", ".join(quote_identifier(column["name"]) for column in order_columns)
+        sql += f" ORDER BY {order_by}"
+    return sql, query_params
 
 
 def _convert_rows(rows: list, plan: dict) -> list:
@@ -324,6 +328,11 @@ def _get_incremental_filter(spec: dict, table_state: dict) -> tuple:
     cursor = spec["cursor"]
     quoted_cursor = quote_identifier(cursor["name"])
     after = table_state.get("after")
+    if after is not None and not spec["primary_key"]:
+        # No key to continue after: restart at the cursor value reached before the interruption.
+        # Rows read again get the same _fivetran_id, so they do not duplicate.
+        log.info(f"{key}: resuming incremental sync from {cursor['name']} >= {after[0]}")
+        return [f"{quoted_cursor} >= {build_param_expression(cursor)}"], [after[0]]
     if after is not None:
         # Resume exactly after the last (cursor, primary key) delivered before the interruption.
         # Log only the cursor value: primary-key values can be personal data.

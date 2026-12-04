@@ -110,7 +110,9 @@ def _build_keyset_condition(order_columns: list, after: list) -> str:
 
 def build_select_sql(spec: dict, order_columns: list, conditions: list, after) -> str:
     """
-    Build one chunked SELECT: the table's columns, ordered, at most ROWS_PER_QUERY rows.
+    Build one chunked SELECT: the table's columns, ordered, at most ROWS_PER_QUERY rows. For a
+    table without a primary key it is one SELECT for all the rows, ordered only by the cursor
+    column (if any): keyset continuation needs a unique order, which such a table does not have.
     Args:
         spec: the table spec built by discover.
         order_columns: the column specs to order by.
@@ -121,10 +123,16 @@ def build_select_sql(spec: dict, order_columns: list, conditions: list, after) -
     """
     select_list = ", ".join(quote_identifier(column["name"]) for column in spec["columns"])
     where = list(conditions)
-    if after is not None:
+    is_keyless = not spec["primary_key"]
+    if after is not None and not is_keyless:
         where.append(_build_keyset_condition(order_columns, after))
     sql = f"SELECT {select_list} FROM {_get_table_ref(spec)}"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    order_by = ", ".join(quote_identifier(column["name"]) for column in order_columns)
-    return f"{sql} ORDER BY {order_by} LIMIT {ROWS_PER_QUERY}"
+    if order_columns:
+        sql += " ORDER BY " + ", ".join(
+            quote_identifier(column["name"]) for column in order_columns
+        )
+    if not is_keyless:
+        sql += f" LIMIT {ROWS_PER_QUERY}"
+    return sql

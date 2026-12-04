@@ -10,12 +10,12 @@ category: "Databases"
 
 This connector syncs tables from H2 Database. It discovers tables, columns and primary keys from `INFORMATION_SCHEMA` and picks a strategy for each table:
 
-- Incremental sync – The table has a primary key and a usable cursor column (`updated_at` by default). Each sync reads the rows at or after the stored cursor value and upserts them. Rows whose cursor is `NULL` are read again on every sync, so they are never lost.
-- Full reload – The table has a primary key but no usable cursor column. The connector truncates the destination table in a deferred step and upserts every row in primary-key order, so a failed sync deletes nothing.
+- Incremental sync – The table has a usable cursor column (`updated_at` by default). Each sync reads the rows at or after the stored cursor value and upserts them. Rows whose cursor is `NULL` are read again on every sync, so they are never lost.
+- Full reload – The table has no usable cursor column. The connector truncates the destination table in a deferred step and upserts every row in primary-key order, so a failed sync deletes nothing.
 
 Deleted rows – An incremental sync only sees rows that exist, so a row deleted in the source stays in the destination. To make deletes reach the destination, force a full reload of the tables that need it with `cursor_overrides` (`schema.table=`); each sync then truncates the destination table in a deferred step and upserts every row. Decide this per table, because a full reload reads the whole table on every sync. If a full reload of a table is interrupted, the next sync continues from the last checkpoint without truncating again, so deletions made in the source stay in the destination until that table's next full reload.
 
-Tables without a primary key are skipped, and the connector raises a dashboard warning that lists them. Without a key, Fivetran hashes every value into `_fivetran_id`, which makes upserts slow and merges rows that are exact duplicates.
+Tables without a primary key are synced too, insert-only, and the connector raises a dashboard warning that lists them. Without a key, Fivetran hashes every value of a row into `_fivetran_id` and uses the hash as the row's identity. In an incremental sync a row that changes in the source arrives as a new row and the old version stays, and a row deleted in the source is not removed; a table without a cursor column is reloaded in full on every sync, so it does not have those two limits. Rows that are exact duplicates merge into one. Hashing every value of every row makes upserts slow on large tables, so give large tables a primary key or list them in `exclude_tables`. The rows of such a table are paged in `_ROWID_` order, the unique row id that H2 gives every table; `_ROWID_` is used only for ordering and is not delivered.
 
 The code is split into one module per concern, all in the same folder:
 
@@ -126,7 +126,7 @@ Each table is read with keyset paging on the primary key, not with offsets. Refe
 ## Error handling
 - Configuration – `validate_configuration()` raises a `ValueError` before any connection is made when a required value is missing, still a placeholder, or malformed. An invalid `cursor_overrides` entry is rejected by `validate_cursor_overrides()` with a message that shows the expected format.
 - Retry with exponential backoff – `_wait_before_retry()` sleeps for `__RETRY_BASE_DELAY_SECONDS * 2^(attempt - 1)` seconds between attempts, up to `__MAX_RETRY_ATTEMPTS`. Only H2 error 90067 (connection broken, which covers refused, timed-out and reset connections) is retried, as decided by `_is_transient_error()`. `_connect()` retries it, and a wrong database name or password fails at once. `start_query()` retries the start of a query (prepare and execute) on a new connection, and only before any row of that query has been read, so no row is skipped or sent twice. A failure in the middle of a result set is not retried; the next sync resumes from the last checkpoint. After the last attempt, a `RuntimeError` is raised.
-- Skipped tables – `_report_skipped_tables()` reports tables without a primary key with `op.warning()`, so they appear on the dashboard.
+- Keyless tables – `_report_keyless_tables()` reports tables without a primary key, which are synced insert-only, with `op.warning()`, so they appear on the dashboard.
 
 
 ## Tables created

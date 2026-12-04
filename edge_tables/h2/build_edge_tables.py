@@ -165,7 +165,7 @@ def compositepk(db):
 
 
 # ---------------------------------------------------------------------------------------------
-# NOPK: no primary key, must be skipped with one warning
+# NOPK: no primary key, synced insert-only with one warning (the exact duplicate merges)
 # ---------------------------------------------------------------------------------------------
 
 def nopk(db):

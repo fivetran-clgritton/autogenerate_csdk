@@ -74,7 +74,8 @@ def main():
     base = json.load(open(args.config))
 
     def write_config(name, **overrides):
-        cfg = dict(base, schemas=SCHEMA, include_tables="", exclude_tables="", cursor_columns="updated_at",
+        cfg = dict(base, schemas=SCHEMA, include_tables="", exclude_tables="FTMUT_FULL,FTMUT_INC",
+                   cursor_columns="updated_at",
                    cursor_overrides="")
         cfg.update(overrides)
         path = os.path.join(work, name)
@@ -90,17 +91,18 @@ def main():
     # ---- sync 1: everything included, empty state -------------------------------------------------
     rc, text, log_path = sync(work, config, state, "sync1")
     check("sync 1 succeeded", rc == 0 and "SYNC SUCCEEDED" in text, f"rc {rc}, log {log_path}")
-    warnings = [ln.strip() for ln in text.splitlines() if " WARNING " in ln]
+    warnings = [ln.strip() for ln in text.splitlines() if " WARNING " in ln and "Example: Databases" not in ln]
     for w in warnings:
         info("warning: " + w.split("connector", 1)[-1].strip()[:400])
     no_pk = [w for w in warnings if "no primary key" in w]
-    check("NOPK skipped with exactly one warning", len(no_pk) == 1 and "FTTEST.NOPK" in no_pk[0] and "1 tables" in no_pk[0])
+    check("NOPK synced insert-only, with exactly one warning",
+          len(no_pk) == 1 and "FTTEST.NOPK" in no_pk[0] and "1 tables" in no_pk[0] and "insert-only" in no_pk[0])
     coll = [w for w in warnings if "differ only in case or punctuation" in w]
     check("collision tables skipped with one warning naming all three",
           len(coll) == 1 and all(n in coll[0] for n in ("FTTEST.COLCOLLIDE", "FTTEST.COLLIDE", "FTTEST.Collide")))
     check("no other warnings", len(warnings) == len(no_pk) + len(coll), f"{len(warnings)} warnings in total")
-    check("strategies logged: 5 incremental, 1 full reload (TYPESDEMO, STRPK, odd, CUSTOMERS, ORDERS / COMPOSITEPK)",
-          "Syncing 6 tables: 5 incremental, 1 full reload" in text,
+    check("strategies logged: 6 incremental, 1 full reload (TYPESDEMO, STRPK, odd, NOPK, CUSTOMERS, ORDERS / COMPOSITEPK)",
+          "Syncing 7 tables: 6 incremental, 1 full reload" in text,
           next((ln.split("connector", 1)[-1].strip() for ln in text.splitlines() if "Syncing " in ln), "no line"))
     check("disabled-key info for COMPOSITEPK", "FTTEST.COMPOSITEPK" in "".join(
         ln for ln in text.splitlines() if "disabled (unenforced)" in ln))
@@ -110,8 +112,8 @@ def main():
                          "WHERE table_schema NOT IN ('information_schema', 'main') ORDER BY 2").fetchall()
     info("destination tables: " + ", ".join(f"{s}.{t}" for s, t in tables))
     names = {t for _, t in tables}
-    expected = {"TYPESDEMO", "STRPK", "COMPOSITEPK", 'odd "name" {x}', "CUSTOMERS", "ORDERS"}
-    check("destination holds exactly the 6 synced tables", {n for n in names if not n.startswith("_")} == expected
+    expected = {"TYPESDEMO", "STRPK", "COMPOSITEPK", 'odd "name" {x}', "NOPK", "CUSTOMERS", "ORDERS"}
+    check("destination holds exactly the 7 synced tables", {n for n in names if not n.startswith("_")} == expected
           or {n.upper() for n in names} == {e.upper() for e in expected}, str(sorted(names)))
 
     def q(table):
@@ -123,6 +125,11 @@ def main():
         cur = dst.execute(f"SELECT * FROM {q(table)} ORDER BY {order}")
         cols = [d[0] for d in cur.description]
         return cols, [dict(zip(cols, r)) for r in cur.fetchall()]
+
+    # ---- NOPK: no primary key; the exact duplicate row merges, the other row arrives ---------------
+    cols, t = rows("NOPK", '"ID"')
+    check("NOPK: 2 rows (ids 1 and 2; the two identical rows became one)",
+          [r["ID"] for r in t] == [1, 2], str([r["ID"] for r in t]))
 
     # ---- TYPESDEMO ---------------------------------------------------------------------------------
     cols, t = rows("TYPESDEMO", '"ID"')
@@ -195,8 +202,8 @@ def main():
     rc2, text2, _ = sync(work, config, state, "sync2")
     m = re.search(r"Upserts\s*\|\s*(\d+)", text2)
     info(f"sync 2 (no source changes): rc {rc2}, upserts {m.group(1) if m else '?'}")
-    check("sync 2 re-reads only boundary rows, NULL-cursor rows and the full-reload table (2+1+1+6+1+1 = 12)",
-          bool(m) and int(m.group(1)) == 12, m.group(1) if m else "no count")
+    check("sync 2 re-reads only boundary rows, NULL-cursor rows and the full-reload table (2+1+1+6+1+1+1 = 13)",
+          bool(m) and int(m.group(1)) == 13, m.group(1) if m else "no count")
     check("sync 2 succeeded", rc2 == 0 and "SYNC SUCCEEDED" in text2, "")
 
     # ---- sync 3: can a collision be resolved with exclude_tables? ----------------------------------------

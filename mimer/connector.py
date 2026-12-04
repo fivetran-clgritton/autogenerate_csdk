@@ -4,16 +4,19 @@
 
 Discovers tables, columns and primary keys from INFORMATION_SCHEMA and picks a strategy per table:
 
-- Incremental: the table has a primary key and a usable cursor column (configurable, default
+- Incremental: the table has a usable cursor column (configurable, default
   `updated_at`). Reads `cursor >= last value` ordered by (cursor, primary key) and resumes after
   the last (cursor, primary key) delivered. Rows whose cursor is NULL are re-read every sync, so
   they are never lost.
-- Full reload: tables with a primary key but no usable cursor. Deferred truncate, then upsert every
+- Full reload: tables with no usable cursor. Deferred truncate, then upsert every
   row in primary-key order, so a failed sync deletes nothing.
 
-Tables without a primary key are skipped (with a dashboard warning listing them). Without a key,
-Fivetran hashes every value into `_fivetran_id`, which makes upserts slow and collapses rows that
-are exact duplicates.
+Tables without a primary key are synced too, insert-only (with a dashboard warning listing them).
+Fivetran hashes every value of a row into `_fivetran_id`, so in an incremental sync a changed row
+arrives as a new row and a deleted row is not removed, rows that are exact duplicates merge into
+one, and the hashing is slow on large tables. A table without a cursor column is reloaded in full.
+Without a unique order to continue after, such a table is read without keyset continuation: one
+query, ordered by the cursor column if it has one.
 
 Reads use one server-side cursor per table pass (Mimer holds the result set; the client holds one
 batch), in a read-only transaction that is committed at the end of the pass. Mimer-specific parts

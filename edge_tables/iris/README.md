@@ -24,7 +24,7 @@ Then sync with `fivetran debug --configuration <config with schemas=FTTEST> --st
 | `typeguess` | 4 | full reload (no cursor) | Columns the connector does not declare (BIGINT, INTEGER, SMALLINT, TINYINT, DOUBLE, REAL, TIME, VARCHAR, LONGVARCHAR), small values first and large or fractional ones later; an all-NULL column; a column starting with NULLs; BIGINT min (`g_i64min`) and 2^53+1 (`g_2p53`) |
 | `strguess` | 2 | full reload | VARCHAR values that look like a boolean (`t`, `false`), integer (`123`, `-0045`), decimal (`1.50`), date, timestamp, `NaN`, `Infinity`, JSON, leading-zero zip: they must arrive as text |
 | `compositepk` | 9 | full reload (3-column key: VARCHAR, INTEGER, VARCHAR) | Composite keyset paging; keys with a quote, trailing space, single space, empty string, unicode |
-| `nopk` | 5 | skipped | No primary key: skipped with one `op.warning`; contains an exact duplicate row |
+| `nopk` | 5 | synced | No primary key: synced insert-only with one `op.warning`; contains an exact duplicate row (4 rows arrive) |
 | `coll_ide`, `"coll-ide"` | 1 each | full reload | Table names that differ only by punctuation |
 | `colcoll` | 1 | full reload | Column names that differ only by punctuation or case style: `col_a`, `"col-a"`, `"Col A"`, `ColA` |
 | `CamelCase`, `camel_case` | 0 each | full reload | Table names that collide under Fivetran's default (CamelCase to camel_case) naming; empty |

@@ -213,7 +213,7 @@ def build_compositepk(db):
 
 
 def build_nopk(db):
-    """No primary key (must be skipped by the connector with one op.warning), with exact duplicate rows."""
+    """No primary key (synced insert-only, with one op.warning), with exact duplicate rows."""
     db.create("nopk", "id INTEGER, val VARCHAR(20), updated_at TIMESTAMP(6)")
     for row_id, val in ((1, "a"), (1, "a"), (2, "b"), (3, None)):
         db.insert("nopk", {"id": row_id, "val": val, "updated_at": Raw("TIMESTAMP '2024-01-01 00:00:00'")})

@@ -17,7 +17,7 @@ any FAIL). Non-ASCII text is built with `CHR(n USING charset)` from exact bytes 
 | typesdemo | Every mapped type: SHORT/INT/BIGINT (incl. +-2**63), NUMERIC(38,0) with 38 nines, NUMERIC(38,10), zero NUMERIC, FLOAT/DOUBLE/MONETARY, DATE/TIME/TIMESTAMP/DATETIME (year 0001, 9999, ms 1/5/7/10/99/123/999), TIMESTAMPTZ/LTZ and DATETIMETZ/LTZ (offsets +05:30, -03:00, -09:30, region names Asia/Kolkata and America/New_York EDT: must come out in UTC), BIT/BIT VARYING/BLOB, CHAR padding, VARCHAR, ENUM, JSON, CLOB, SET/MULTISET/SEQUENCE (incl. empty), an all-NULL row. The BLOB/CLOB columns also exercise the LOB fetch limits. |
 | strpk | VARCHAR key `utf8_en_ci`, mixed case, `'ü'` (utf8), empty string, `O'Brien`, 2 NULL cursors, tied cursors: string keyset literals, ordering by collation, NULL-cursor re-send. |
 | compositepk | (INT, VARCHAR) key, case-sensitive iso88591_bin, empty string and negative INT in the key, ties and a NULL cursor. |
-| nopk | No primary key, one exact duplicate row: must be skipped with a "no primary key" warning. |
+| nopk | No primary key, one exact duplicate row: synced insert-only with one "no primary key" warning; the duplicate merges (3 rows arrive). |
 | fullreload | Primary key, no `updated_at`: full reload with deferred truncate. |
 | batchtest | 25 rows, 4 distinct cursor values, 3 NULL cursors (batch boundaries inside runs of equal cursors). |
 | unicodepk | Composite key: iso88591 non-ASCII (é ü ñ) + utf8 2-, 3- and 4-byte characters (€, 한, emoji, U+10348): keyset values rebuilt with `CHR(n USING charset)`. |

@@ -145,7 +145,7 @@ def build_statements():
         s["compositepk"].append(insert("compositepk", a=a, b=lit(b), val=lit(f"{a}/{b}"),
                                        updated_at=dt(ts) if ts else "NULL"))
 
-    # nopk: no primary key, including an exact duplicate row; the connector must skip the table with a warning
+    # nopk: no primary key, including an exact duplicate row; synced insert-only with a warning, the duplicate merges
     s["nopk"] = ["CREATE TABLE {S}.nopk (id INT, name VARCHAR(30), updated_at DATETIME)"]
     for i, name in [(1, "one"), (2, "two"), (2, "two"), (3, "three")]:
         s["nopk"].append(insert("nopk", id=i, name=lit(name), updated_at=dt("2025-01-01 00:00:00")))
@@ -304,11 +304,13 @@ def verify(cfg, connector, work):
     text = open(log_path).read()
     c = Checks()
     c.check("sync succeeded", "SYNC SUCCEEDED" in text and proc.returncode == 0, f"rc {proc.returncode}, see {log_path}")
-    warnings = [line.strip() for line in text.splitlines() if "WARNING" in line.upper() and "skipped" in line]
-    print("skip warnings in the log:")
+    warnings = [line.strip() for line in text.splitlines()
+                if "WARNING" in line.upper() and ("skipped" in line or "no primary key" in line)]
+    print("skip and keyless warnings in the log:")
     for line in warnings:
         print("   ", line[:300])
-    c.check("nopk skipped with a warning", any("no primary key" in w and "nopk" in w for w in warnings))
+    c.check("nopk synced insert-only with a warning",
+            any("no primary key" in w and "insert-only" in w and "nopk" in w for w in warnings))
     c.check("enumpk skipped with a warning", any("enumpk" in w and "cannot be used for paging" in w for w in warnings))
 
     dst = duckdb.connect(os.path.join(project, "files", "warehouse.db"), read_only=True)
@@ -319,13 +321,14 @@ def verify(cfg, connector, work):
     present = {r[0].lower() for r in dst.execute(
         "SELECT table_name FROM information_schema.tables WHERE table_schema = ?", [SCHEMA]).fetchall()}
     for table in TABLES:
-        expected_present = table not in ("nopk", "enumpk")
+        expected_present = table != "enumpk"
         c.check(f"table {table} {'present' if expected_present else 'absent'} in the destination",
                 (table in present) == expected_present, f"present: {sorted(present)}")
 
     n = lambda table: dst.execute(f'SELECT COUNT(*) FROM "{SCHEMA}"."{table}"').fetchone()[0]
     for table, expected in [("typesdemo", 5), ("strpk", 11), ("compositepk", 9), ("fullreload", 12), ("batchtest", 25),
-                            ("unicodepk", 8), ("binkey", 6), ("charsets", 3)]:
+                            ("unicodepk", 8), ("binkey", 6), ("charsets", 3),
+                            ("nopk", 3)]:
         c.check(f"{table}: {expected} rows", n(table) == expected, f"got {n(table)}")
 
     # typesdemo: declared types and values

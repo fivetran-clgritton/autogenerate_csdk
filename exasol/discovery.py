@@ -365,7 +365,7 @@ def _build_specs(
         is_verbose: whether to log (only the update() run does).
     Returns:
         A (specs, tables without a primary key, tables with an unenforced key) tuple. The last two
-        are lists of 'schema.table' names.
+        are lists of 'schema.table' names; tables without a primary key are in specs too.
     """
     specs, no_primary_key, unenforced = [], [], []
     for schema_name, table_name in selected:
@@ -378,18 +378,18 @@ def _build_specs(
             if is_verbose:
                 op.warning(f"{qualified}: no columns found in the catalog; table skipped")
             continue
-        if not catalog["primary_keys"].get(key):
-            # Not supported yet: without a key, Fivetran hashes every value into _fivetran_id,
-            # which makes upserts slow and collapses rows that are exact duplicates.
+        primary_key = catalog["primary_keys"].get(key, [])
+        if not primary_key:
+            # Synced without a key: Fivetran hashes every value into _fivetran_id, so the table
+            # is insert-only. See _report_keyless_tables.
             no_primary_key.append(qualified)
-            continue
         if key in catalog["disabled_keys"]:
             unenforced.append(qualified)
         spec = {
             "schema": schema_name,
             "table": table_name,
             "columns": table_columns,
-            "primary_key": catalog["primary_keys"][key],
+            "primary_key": primary_key,
         }
         spec["cursor"] = _choose_cursor(spec, cursor_candidates, overrides, is_verbose)
         spec["fetch_rows"], spec["row_cap"] = _get_batch_limits(table_columns)
@@ -397,11 +397,11 @@ def _build_specs(
     return specs, no_primary_key, unenforced
 
 
-def _report_skipped_tables(no_primary_key: list, unenforced: list):
+def _report_keyless_tables(no_primary_key: list, unenforced: list):
     """
-    Report tables skipped for having no primary key, and tables whose key is not enforced.
+    Report tables synced without a primary key, and tables whose key is not enforced.
     Args:
-        no_primary_key: 'schema.table' names that were skipped.
+        no_primary_key: 'schema.table' names of the tables that have no primary key.
         unenforced: 'schema.table' names whose primary key comes from a disabled constraint.
     """
     if no_primary_key:
@@ -410,9 +410,11 @@ def _report_skipped_tables(no_primary_key: list, unenforced: list):
         if hidden_count > 0:
             shown += f" and {hidden_count} more"
         op.warning(
-            f"{len(no_primary_key)} tables skipped because they have no primary key: {shown}"
+            f"{len(no_primary_key)} tables have no primary key and are synced insert-only: "
+            f"{shown}. A changed row arrives as a new row, deleted rows are not removed, and "
+            "Fivetran hashes every value of every row, which is slow on large tables."
         )
-        log.info(f"Tables skipped for having no primary key: {', '.join(no_primary_key)}")
+        log.info(f"Tables synced without a primary key: {', '.join(no_primary_key)}")
     if unenforced:
         log.info(
             "Primary keys taken from disabled (unenforced) constraints; duplicate key values "
@@ -466,5 +468,5 @@ def discover(session: ExasolSession, configuration: dict, is_verbose: bool = Tru
         selected, colliding, catalog, cursor_candidates, overrides, is_verbose
     )
     if is_verbose:
-        _report_skipped_tables(no_primary_key, unenforced)
+        _report_keyless_tables(no_primary_key, unenforced)
     return specs

@@ -34,7 +34,7 @@ every undeclared column from its values).
 ## Known limits
 
 - `libmimerapi.so` is proprietary and is not in the repo (`mimer/.gitignore`). Copy it to `mimer/drivers/` from a Mimer SQL 11 Linux installation before deploying; `drivers/installation.sh` installs it and the OpenSSL 3 runtime. How to redistribute it to customers is unresolved.
-- Tables without a primary key are skipped (one dashboard warning).
+- Tables without a primary key are synced insert-only (one dashboard warning; decided 2026-12-04). Without a unique order to continue from, a keyless table is read without keyset continuation: one query, ordered by the cursor column when it has one. No primary key is declared, so Fivetran hashes the row into `_fivetran_id`: exact duplicates merge, a changed row in an incremental table arrives as a new row, deletes are not seen (a full-reload table has neither limit). Check with `python tests/csdk/keyless_check.py` (see `tests/csdk/README.md`).
 - Rows deleted in the source stay in the destination until a full reload of the table (`cursor_overrides`); rows committed late with an old cursor value are missed.
 
 ## Maintaining

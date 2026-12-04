@@ -7,8 +7,8 @@ Usage (on the VM, after build_edge_tables.py):
         --connector ~/scn-run/scn/mimer/connector.py --work ~/scn-run/edge-mimer/work
 
 Checks, in order:
- 1. A first sync of all ten edge tables from empty state: nopk skipped with exactly one warning, every other table
-    delivered, every row of every table compared field by field with the source, LOB lengths and SHA-256 equal.
+ 1. A first sync of all ten edge tables from empty state: nopk synced insert-only with exactly one warning (its
+    exact duplicate rows merge: 3 rows), every other table delivered, every row of every table compared field by field with the source, LOB lengths and SHA-256 equal.
  2. Hand-written resume positions (state with an `after` key) for ts9cur (nanosecond ties), ties (string key),
     compositepk (three-column position) and uuidpk (full reload): only the rows after the position arrive.
  3. Nanosecond cursor: the saved cursor is the exact nanosecond text; a row 1 ns later is picked up by the next sync,
@@ -33,7 +33,7 @@ import duckdb
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_edge_tables import SCHEMA, TABLES, Db, Raw, connect, lob_values  # noqa: E402
 
-SYNCED = [t for t in TABLES if t != "nopk"]
+SYNCED = list(TABLES)
 RESULTS = []
 
 
@@ -185,25 +185,26 @@ def main():
     db = Db(connect(base))
     sync = Sync(base, os.path.abspath(args.connector), args.work)
 
-    # 1. First sync of everything, nopk included in include_tables so the skip is exercised
+    # 1. First sync of everything, nopk included: it has no primary key and is synced insert-only
     main_dir = sync.project("main")
     res = sync.run(main_dir, TABLES, "first_sync")
     first_state = res["state"]
     check("1a sync succeeded", res["ok"], f"upserts {res['upserts']}")
     expected_upserts = sum(db.x(f"SELECT COUNT(*) FROM {SCHEMA}.{t}")[0][0] for t in SYNCED)
-    check("1b upsert count equals rows of the 9 syncable tables", res["upserts"] == expected_upserts,
+    check("1b upsert count equals rows of the 10 tables", res["upserts"] == expected_upserts,
           f"{res['upserts']} vs {expected_upserts}")
-    warnings = re.findall(r"tables? skipped because they have no primary key: ([^\n]*)", res["text"])
-    check("1c nopk skipped with exactly one warning", len(warnings) == 1 and "FTTest.nopk" in warnings[0],
+    warnings = re.findall(r"tables? have no primary key and are synced insert-only: ([^\n]*)", res["text"])
+    check("1c nopk synced insert-only with exactly one warning", len(warnings) == 1 and "FTTest.nopk" in warnings[0],
           f"{len(warnings)} warning(s): {warnings}")
     dest = duckdb.connect(res["db"], read_only=True)
     delivered = {t.lower() for (t,) in dest.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = ?", [SCHEMA]).fetchall()}
-    check("1d no destination table for nopk", "nopk" not in delivered)
+    check("1d nopk delivered with 3 rows (4 source rows, 2 of them exact duplicates)",
+          "nopk" in delivered and dest.execute(f'SELECT COUNT(*) FROM "{SCHEMA}"."nopk"').fetchone()[0] == 3)
     check("1e uq (empty, UNIQUE constraint) synced without error and delivered no rows",
           "uq" not in delivered or dest.execute(f'SELECT COUNT(*) FROM "{SCHEMA}"."uq"').fetchone()[0] == 0,
           "table present in destination" if "uq" in delivered else "no destination table (nothing to deliver)")
     for table in SYNCED:
-        if table == "uq":
+        if table in ("uq", "nopk"):  # nopk has no key to match rows on; 1d checks its rows
             continue
         ok, summary, diffs = compare_table(db, dest, table)
         check(f"1f field-by-field {table}", ok, summary + (f"; {diffs}" if diffs else ""))

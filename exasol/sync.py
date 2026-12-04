@@ -88,7 +88,8 @@ def _read_rows(session: ExasolSession, spec: dict, order_columns: list, conditio
     """
     Yield (record, keyset position) in order_columns order.
     Each query selects at most ROWS_PER_QUERY rows and is streamed from the server's result set;
-    the next query continues after the last position delivered.
+    the next query continues after the last position delivered. A table without a primary key has
+    no unique order to continue from, so one query reads all of its rows (still streamed).
     Args:
         session: the session that runs the queries.
         spec: the table spec built by discover.
@@ -104,6 +105,7 @@ def _read_rows(session: ExasolSession, spec: dict, order_columns: list, conditio
     names = [column["name"] for column in spec["columns"]]
     converters = [get_converter(column) for column in spec["columns"]]
     key_indexes = [names.index(column["name"]) for column in order_columns]
+    is_keyless = not spec["primary_key"]
 
     while True:
         sql = build_select_sql(spec, order_columns, conditions, after)
@@ -121,7 +123,7 @@ def _read_rows(session: ExasolSession, spec: dict, order_columns: list, conditio
             position = batch[-1][1]
             yield from batch
 
-        if row_count < ROWS_PER_QUERY:
+        if is_keyless or row_count < ROWS_PER_QUERY:
             return
         # The next query starts after the last row of this one. Fail rather than loop if it would
         # not move.
@@ -273,6 +275,11 @@ def _get_incremental_conditions(spec: dict, table_state: dict) -> list:
     cursor = spec["cursor"]
     quoted_cursor = quote_identifier(cursor["name"])
     after = table_state.get("after")
+    if after is not None and not spec["primary_key"]:
+        # No key to continue after: restart at the cursor value reached before the interruption.
+        # Rows read again get the same _fivetran_id, so they do not duplicate.
+        log.info(f"{key}: resuming incremental sync from {cursor['name']} >= {after[0]}")
+        return [f"{quoted_cursor} >= {build_literal(cursor, after[0])}"]
     if after is not None:
         # Resume exactly after the last (cursor, primary key) delivered before the interruption.
         # Log only the cursor value: primary-key values can be personal data.

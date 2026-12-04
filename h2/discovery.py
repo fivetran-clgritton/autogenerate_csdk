@@ -337,7 +337,7 @@ def _build_spec(key: tuple, catalog: dict, cursor_settings: dict, is_verbose: bo
         "schema": key[0],
         "table": key[1],
         "columns": columns,
-        "primary_key": catalog["primary_keys"][key],
+        "primary_key": catalog["primary_keys"].get(key, []),
     }
     cursor = _choose_cursor(
         spec, cursor_settings["candidates"], cursor_settings["overrides"], is_verbose
@@ -358,8 +358,7 @@ def _build_spec(key: tuple, catalog: dict, cursor_settings: dict, is_verbose: bo
 
 def _build_specs(selected: list, catalog: dict, cursor_settings: dict, is_verbose: bool) -> tuple:
     """
-    Build the spec of every table that can be synced. Tables without columns or without a primary
-    key are skipped.
+    Build the spec of every table that can be synced. Tables without columns are skipped.
     Args:
         selected: the (schema, table) pairs to sync.
         catalog: the dict built by _load_catalog.
@@ -367,7 +366,7 @@ def _build_specs(selected: list, catalog: dict, cursor_settings: dict, is_verbos
         is_verbose: whether to log warnings and decisions.
     Returns:
         A (specs, tables without a primary key) tuple; the second is a list of 'schema.table'
-        names.
+        names, and those tables are in specs too.
     """
     specs, no_primary_key = [], []
     for schema_name, table_name in selected:
@@ -378,10 +377,9 @@ def _build_specs(selected: list, catalog: dict, cursor_settings: dict, is_verbos
                 op.warning(f"{qualified}: no columns found in the catalog; table skipped")
             continue
         if not catalog["primary_keys"].get(key):
-            # Not supported yet: without a key, Fivetran hashes every value into _fivetran_id,
-            # which makes upserts slow and collapses rows that are exact duplicates.
+            # Synced without a key: Fivetran hashes every value into _fivetran_id, so the table
+            # is insert-only. Reads are ordered by the row id _ROWID_. See _report_keyless_tables.
             no_primary_key.append(qualified)
-            continue
         specs.append(_build_spec(key, catalog, cursor_settings, is_verbose))
     return specs, no_primary_key
 
@@ -403,11 +401,11 @@ def _warn_unmatched_overrides(selected: list, overrides: dict):
             )
 
 
-def _report_skipped_tables(no_primary_key: list):
+def _report_keyless_tables(no_primary_key: list):
     """
-    Report tables skipped for having no primary key, with a dashboard warning.
+    Report tables synced without a primary key, with a dashboard warning.
     Args:
-        no_primary_key: 'schema.table' names that were skipped.
+        no_primary_key: 'schema.table' names of the tables that have no primary key.
     """
     if not no_primary_key:
         return
@@ -415,8 +413,12 @@ def _report_skipped_tables(no_primary_key: list):
     hidden_count = len(no_primary_key) - __MAX_LISTED_TABLES
     if hidden_count > 0:
         shown += f" and {hidden_count} more"
-    op.warning(f"{len(no_primary_key)} tables skipped because they have no primary key: {shown}")
-    log.info(f"Tables skipped for having no primary key: {', '.join(no_primary_key)}")
+    op.warning(
+        f"{len(no_primary_key)} tables have no primary key and are synced insert-only: {shown}. "
+        "A changed row arrives as a new row, deleted rows are not removed, and Fivetran hashes "
+        "every value of every row, which is slow on large tables."
+    )
+    log.info(f"Tables synced without a primary key: {', '.join(no_primary_key)}")
 
 
 def discover(session: H2Session, configuration: dict, is_verbose: bool = True) -> list:
@@ -446,5 +448,5 @@ def discover(session: H2Session, configuration: dict, is_verbose: bool = True) -
     catalog = _load_catalog(session, selected)
     specs, no_primary_key = _build_specs(selected, catalog, cursor_settings, is_verbose)
     if is_verbose:
-        _report_skipped_tables(no_primary_key)
+        _report_keyless_tables(no_primary_key)
     return specs

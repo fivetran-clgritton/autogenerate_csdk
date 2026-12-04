@@ -11,7 +11,7 @@ TESTDB tables are left alone):
     TYPESDEMO    every Exasol column type with edge values, a row of NULLs, a row with a NULL cursor
     STRPK        VARCHAR primary key with quotes, braces, backslashes and unicode; TIMESTAMP(9) cursor with ties
     COMPOSITEPK  composite primary key (disabled constraint), no cursor column -> full reload
-    NOPK         no primary key -> must be skipped with one warning
+    NOPK         no primary key -> synced insert-only with one warning
     odd "name" {x}   quotes and braces in the table name, lower-case quoted columns, TIMESTAMP WITH LOCAL TIME ZONE cursor
     Collide / COLLIDE  two tables whose destination names collide
     COLCOLLIDE   one table with two columns whose destination names collide (NAME / "Name")
