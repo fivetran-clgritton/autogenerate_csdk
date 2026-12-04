@@ -237,3 +237,9 @@ connectors/**/files/
 # Local deploy configuration (credentials, connection ids)
 deploy/local/
 deploy/connections.local.env
+
+# verify harness: local config, dumps and reports (may hold data or secrets)
+verify/local*.json
+verify/reports/
+verify/dumps/
+*.source.json.gz
