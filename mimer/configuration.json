@@ -1,12 +1,12 @@
 {
-  "host": "MIMER_HOST",
-  "port": "1360",
-  "database": "mimerdb",
-  "username": "SYSADM",
-  "password": "MIMER_PASSWORD",
+  "host": "<MIMER_HOST>",
+  "port": "",
+  "database": "",
+  "username": "",
+  "password": "<MIMER_PASSWORD>",
   "schemas": "",
   "include_tables": "",
   "exclude_tables": "",
-  "cursor_columns": "updated_at",
+  "cursor_columns": "",
   "cursor_overrides": ""
 }

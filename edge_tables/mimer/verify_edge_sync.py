@@ -42,6 +42,17 @@ def check(name, ok, detail=""):
     print(f"[{'PASS' if ok else 'FAIL'}] {name}" + (f": {detail}" if detail else ""), flush=True)
 
 
+
+def copy_connector(source_dir, dest):
+    """Copy every connector module, requirements.txt and drivers/ from source_dir into dest."""
+    for name in sorted(os.listdir(source_dir)):
+        path = os.path.join(source_dir, name)
+        if (name.endswith(".py") and name != "scenarios.py") or name == "requirements.txt":
+            shutil.copy(path, dest)
+        elif name == "drivers" and os.path.isdir(path):
+            shutil.copytree(path, os.path.join(dest, name), dirs_exist_ok=True)
+
+
 class Sync:
     def __init__(self, base, connector, work):
         self.base, self.connector, self.work = base, connector, os.path.abspath(work)
@@ -62,7 +73,7 @@ class Sync:
         path = os.path.join(self.work, name)
         shutil.rmtree(path, ignore_errors=True)
         os.makedirs(path)
-        shutil.copy(self.connector, os.path.join(path, "connector.py"))
+        copy_connector(os.path.dirname(self.connector), path)
         with open(os.path.join(path, "state.json"), "w") as f:
             json.dump(state or {}, f)
         return path
@@ -167,7 +178,7 @@ def compare_table(db, dest, table):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", required=True)
-    parser.add_argument("--connector", required=True, help="the connector.py to test (copied into the work directory)")
+    parser.add_argument("--connector", required=True, help="the connector.py to test; its folder's modules and requirements are copied into the work directory")
     parser.add_argument("--work", required=True, help="scratch directory (recreated)")
     args = parser.parse_args()
     base = json.load(open(args.config))

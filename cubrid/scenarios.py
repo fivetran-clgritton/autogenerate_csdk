@@ -5,7 +5,7 @@ Usage (on the VM, with a scratch config that holds the connection settings and j
     PYTHONPATH=~/connector-deps /usr/bin/python3 cubrid/scenarios.py --config <scratch>/config.json --work <scratch>/scenarios
 
 The fixture is rebuilt in the FTTEST schema from the seeded tables (customers id <= 1000, orders id <= 10000);
-the seeded DBA tables are only read. Each sync is a `fivetran debug` run of a copy of connector.py in a work
+the seeded DBA tables are only read. Each sync is a `fivetran debug` run of a copy of the connector modules in a work
 directory, and after every scenario the whole destination is compared field by field with the source.
 Scenarios 7 and 12 run patched copies of the connector (an injected crash; writes from a second connection
 in the middle of a streamed read), so they are deterministic. Needs JPype1 and duckdb.
@@ -31,9 +31,21 @@ ORDER_COLUMNS = "id, customer_id, amount, status, created_at, updated_at"
 
 
 def sub(text, old, new):
-    """Replace exactly one occurrence, so a patch fails loudly if connector.py changes."""
+    """Replace exactly one occurrence, so a patch fails loudly if the connector changes."""
     assert text.count(old) == 1, f"patch target not found exactly once: {old!r}"
     return text.replace(old, new)
+
+
+def sub_in(files, name, old, new):
+    """Patch one module of the connector (files maps module name to source text)."""
+    files[name] = sub(files[name], old, new)
+
+
+def sub_any(files, old, new):
+    """Patch whichever module holds `old`; it must occur exactly once in the whole connector."""
+    holders = [name for name, text in files.items() if old in text]
+    assert len(holders) == 1, f"patch target found in {len(holders)} modules ({holders}): {old!r}"
+    sub_in(files, holders[0], old, new)
 
 
 def jdbc_url(cfg):
@@ -112,7 +124,7 @@ class Runner:
         return path
 
     def project(self, name, patch=None):
-        """A fresh project directory with a (possibly patched) copy of connector.py and an empty state."""
+        """A fresh project directory with a (possibly patched) copy of the connector modules and an empty state."""
         path = os.path.join(self.work, name)
         shutil.rmtree(path, ignore_errors=True)
         os.makedirs(path)
@@ -123,11 +135,21 @@ class Runner:
         return path
 
     def install(self, path, patch=None):
-        source = open(os.path.join(HERE, "connector.py")).read()
+        """Copy every connector module (and drivers/) into the project directory, applying the patch if any."""
+        files = {}
+        for name in sorted(os.listdir(HERE)):
+            if name.endswith(".py") and name != os.path.basename(__file__):
+                with open(os.path.join(HERE, name)) as f:
+                    files[name] = f.read()
         if patch:
-            source = patch(source)
-        with open(os.path.join(path, "connector.py"), "w") as f:
-            f.write(source)
+            patch(files)
+        for name, text in files.items():
+            with open(os.path.join(path, name), "w") as f:
+                f.write(text)
+        drivers = os.path.join(HERE, "drivers")
+        if os.path.isdir(drivers):
+            shutil.rmtree(os.path.join(path, "drivers"), ignore_errors=True)
+            shutil.copytree(drivers, os.path.join(path, "drivers"))
 
     def sync(self, path, label, config=None):
         self.log_seq += 1
@@ -242,56 +264,63 @@ class Runner:
 
 
 def crash_after_checkpoints(count):
-    """Checkpoint every 1,000 rows and raise after the given number of checkpoints (scenario 7)."""
-    def patch(source):
-        source = sub(source, "CHECKPOINT_ROW_CAP = 100_000", "CHECKPOINT_ROW_CAP = 1_000")
-        source = sub(source, "MIN_CHECKPOINT_ROW_CAP = 10_000", "MIN_CHECKPOINT_ROW_CAP = 1_000")
-        source = sub(source, "class _Checkpointer:", "_CRASH = {'checkpoints': 0}\n\n\nclass _Checkpointer:")
-        source = sub(source, "        op.checkpoint(state=self.state)\n",
-                     "        op.checkpoint(state=self.state)\n"
-                     "        _CRASH['checkpoints'] += 1\n"
-                     f"        if _CRASH['checkpoints'] >= {count}:\n"
-                     f"            raise RuntimeError('scenario 7: injected failure after {count} checkpoints')\n")
-        return source
+    """Checkpoint every 1,000 rows and raise after the given number of checkpoints (scenario 7).
+
+    The rewritten connector has module-level constants (__CHECKPOINT_ROW_CAP, __MIN_CHECKPOINT_ROW_CAP) and one
+    _checkpoint(state) helper that every checkpoint goes through (rows cap, time interval and the final checkpoint
+    of each table), so the crash counter is injected there.
+    """
+    def patch(files):
+        sub_any(files, "\n__CHECKPOINT_ROW_CAP = 100_000\n", "\n__CHECKPOINT_ROW_CAP = 1_000\n")
+        sub_any(files, "\n__MIN_CHECKPOINT_ROW_CAP = 10_000\n", "\n__MIN_CHECKPOINT_ROW_CAP = 1_000\n")
+        sub_any(files, "def _checkpoint(state: dict):", "_CRASH = {'checkpoints': 0}\n\n\ndef _checkpoint(state: dict):")
+        sub_any(files, "    op.checkpoint(state=state)\n",
+                     "    op.checkpoint(state=state)\n"
+                     "    _CRASH['checkpoints'] += 1\n"
+                     f"    if _CRASH['checkpoints'] >= {count}:\n"
+                     f"        raise RuntimeError('scenario 7: injected failure after {count} checkpoints')\n")
+        return files
     return patch
 
 
 def writes_mid_stream(hook_path):
-    """Small fetch groups and chunks; once 1,000 FTTEST.orders rows have been read, run the statements in
-    hook_path on a second connection while the connector's query is still open (scenario 12).
+    """Small fetch groups and chunks; once 1,000 FTTEST.orders rows have been read by one _read_rows call, run the
+    statements in hook_path on a second connection while the connector's query is still open (scenario 12).
 
     Later incremental syncs read each table with one streamed query (no chunks), so this is "during the
     query"; first syncs read in 1,000-row primary-key chunks with the patch, so there it falls between chunks.
     """
-    def patch(source):
-        source = sub(source, "FETCH_SIZE = 10_000", "FETCH_SIZE = 500")
-        source = sub(source, "CHUNK_ROWS = 500_000", "CHUNK_ROWS = 1_000")
-        source = sub(source, "READ_GROUP = 1_000", "READ_GROUP = 500")
-        source = sub(source, "def _read_rows(", (
-            "def _scenario_hook(timer, rows_read):\n"
-            "    if timer.key != 'FTTEST.orders' or rows_read < 1000 or _HOOK['done']:\n"
+    def patch(files):
+        sub_any(files, "\n__FETCH_SIZE_ROWS = 10_000\n", "\n__FETCH_SIZE_ROWS = 500\n")
+        sub_any(files, "\n__ROWS_PER_QUERY = 500_000\n", "\n__ROWS_PER_QUERY = 1_000\n")
+        sub_any(files, "\n__READ_BATCH_ROWS = 1_000\n", "\n__READ_BATCH_ROWS = 500\n")
+        sub_any(files, "def _read_rows(", (
+            "def _scenario_hook(spec, rows_read):\n"
+            "    if get_table_key(spec) != 'FTTEST.orders' or rows_read < 1000 or _HOOK['done']:\n"
             "        return\n"
             "    _HOOK['done'] = True\n"
-            f"    spec = json.load(open({hook_path!r}))\n"
+            "    import json\n"
+            f"    spec_file = json.load(open({hook_path!r}))\n"
             "    props = jpype.JClass('java.util.Properties')()\n"
-            "    props.setProperty('user', spec['user'])\n"
-            "    props.setProperty('password', spec['password'])\n"
-            "    hook_conn = jpype.JClass('java.sql.DriverManager').getConnection(spec['url'], props)\n"
+            "    props.setProperty('user', spec_file['user'])\n"
+            "    props.setProperty('password', spec_file['password'])\n"
+            "    hook_conn = jpype.JClass('java.sql.DriverManager').getConnection(spec_file['url'], props)\n"
             "    hook_conn.setAutoCommit(True)\n"
             "    statement = hook_conn.createStatement()\n"
-            "    for sql in spec['statements']:\n"
+            "    for sql in spec_file['statements']:\n"
             "        statement.executeUpdate(sql)\n"
             "    statement.close()\n"
             "    hook_conn.close()\n"
-            "    log.info(f\"scenario 12: ran {len(spec['statements'])} statements on a second connection\")\n"
+            "    log.info(f\"scenario 12: ran {len(spec_file['statements'])} statements on a second connection\")\n"
             "\n\n_HOOK = {'done': False}\n\n\ndef _read_rows("))
-        source = sub(source, "                fetch_started = time.perf_counter()\n",
-                     "                _scenario_hook(timer, rows_before + row_count)\n"
-                     "                fetch_started = time.perf_counter()\n")
-        source = sub(source, "    while True:\n        where = list(conditions)\n",
-                     "    rows_before = 0\n    while True:\n        where = list(conditions)\n")
-        source = sub(source, "        after = position\n", "        after = position\n        rows_before += row_count\n")
-        return source
+        # rows read so far by this _read_rows call (all its chunks); the hook fires between two batches of the open query
+        sub_any(files, "    layout = _build_row_layout(spec, order_columns)\n    while True:\n",
+                     "    layout = _build_row_layout(spec, order_columns)\n    rows_read = 0\n    while True:\n")
+        sub_any(files, "            row_count += len(batch)\n",
+                     "            row_count += len(batch)\n"
+                     "            rows_read += len(batch)\n"
+                     "            _scenario_hook(spec, rows_read)\n")
+        return files
     return patch
 
 

@@ -1,0 +1,2 @@
+# Proprietary Mimer client library: copy it here to deploy, but never commit it
+drivers/libmimerapi.so

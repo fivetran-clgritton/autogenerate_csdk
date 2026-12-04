@@ -1,13 +1,13 @@
 {
-  "host": "CUBRID_HOST",
-  "port": "33000",
-  "database": "CUBRID_DATABASE",
-  "username": "CUBRID_USER",
-  "password": "CUBRID_PASSWORD",
-  "jdbc_jar": "/opt/sdk-test-dbs/jars/cubrid_jdbc.jar",
+  "host": "<CUBRID_HOST>",
+  "port": "",
+  "database": "<CUBRID_DATABASE>",
+  "username": "<CUBRID_USER>",
+  "password": "",
+  "jdbc_jar": "",
   "schemas": "",
   "include_tables": "",
   "exclude_tables": "",
-  "cursor_columns": "updated_at",
+  "cursor_columns": "",
   "cursor_overrides": ""
 }

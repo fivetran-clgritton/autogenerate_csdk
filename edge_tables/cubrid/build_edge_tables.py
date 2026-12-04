@@ -280,10 +280,13 @@ def verify(cfg, connector, work):
     shutil.rmtree(work, ignore_errors=True)
     project = os.path.join(work, "project")
     os.makedirs(project)
-    shutil.copy(connector, os.path.join(project, "connector.py"))
-    requirements = os.path.join(os.path.dirname(os.path.abspath(connector)), "requirements.txt")
-    if os.path.exists(requirements):
-        shutil.copy(requirements, project)
+    source_dir = os.path.dirname(os.path.abspath(connector))
+    for name in sorted(os.listdir(source_dir)):  # every module, requirements.txt and drivers/
+        path = os.path.join(source_dir, name)
+        if (name.endswith(".py") and name != "scenarios.py") or name == "requirements.txt":
+            shutil.copy(path, project)
+        elif name == "drivers" and os.path.isdir(path):
+            shutil.copytree(path, os.path.join(project, name), dirs_exist_ok=True)
     with open(os.path.join(project, "state.json"), "w") as f:
         f.write("{}")
     config_path = os.path.join(work, "config.json")
