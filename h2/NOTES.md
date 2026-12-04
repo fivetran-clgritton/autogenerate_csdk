@@ -20,7 +20,7 @@ every undeclared column from its values).
 ## Testing and reproducing
 
 - Source tables and rows: `edge_tables/h2/` (`build_edge_tables.py` rebuilds the edge tables, `README.md` lists them).
-- 12 scenarios: `python h2/scenarios.py --config <scratch config> --work <scratch>` on the VM. Results recorded in `edge_tables/README.md` (2026-12-02: 12 of 12, scenarios 5 and 12 with the known gaps). The runner was adapted to the split modules afterwards and **has not been re-run since**; `python tests/csdk/check_scenario_patches.py h2` checks without a database that its patches still apply.
+- 12 scenarios: `python h2/scenarios.py --config <scratch config> --work <scratch>` on the VM. Run on the split connectors on 2026-12-04 (VM, SDK 3.1.2 local tester): 12 of 12 pass, scenarios 5 and 12 as known gaps (hard deletes are not seen; rows committed late with an old cursor are missed). `--rebuild-fixture` restores the baseline fixture (`customers` ids <= 1,000, `orders` ids <= 10,000) afterwards. `python tests/csdk/check_scenario_patches.py h2` checks without a database that the scenario 7 and 12 patches still apply after a code change.
 - Source-vs-Snowflake checks, mutation test, type check and string check: `verify/` (see its README).
 - Failure-midway test (fault injection, local): `python tests/csdk/fault_injection.py h2`.
 - Deploy, sync and resync against Fivetran: `deploy/README.md`.
