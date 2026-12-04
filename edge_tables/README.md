@@ -15,7 +15,7 @@ what each connector's type handling needs to be tested.
 | `<db>/build_edge_tables.py` | Drops and recreates the edge tables in the database's test schema. Idempotent. Touches only its own tables, never the fixture tables (`customers`, `orders`) and never the seeded data. Never prints the password. |
 | `<db>/verify_edge_sync.py` | (Exasol, H2, Mimer) Runs the connector once with `fivetran debug` against all test tables from an empty state and checks the log and every value in the local DuckDB destination. CUBRID does this inside `build_edge_tables.py --verify`. |
 | `<db>/README.md` | Per table: what it contains, which connector behaviour it tests, what `NOTES.md` described that could not be reproduced. |
-| `<db>/scenarios_rewrite.py` | The 12-scenario runner adapted to the rewritten connector (Exasol, H2, CUBRID, Mimer). See below. IRIS has no scenario runner yet. |
+| `../<db>/scenarios.py` | The 12-scenario runner for the connector in `<db>/` (Exasol, H2, CUBRID, Mimer). It lives next to the connector modules and copies them. See below. IRIS has no scenario runner yet. |
 
 Test schemas: `FTTEST` (Exasol, H2, CUBRID), `FTTest` (IRIS, Mimer; Mimer inside databank `FTTESTDB`).
 
@@ -29,22 +29,23 @@ Run on the VM, not a laptop: Mimer needs the Linux `libmimerapi.so`, and the JDB
    plus `database` (H2, CUBRID, Mimer), `jar_path` (H2) or `jdbc_jar` (CUBRID). Passwords are in `CLAUDE.md` ("VM Database Passwords"),
    or in the VM's `.env`.
 3. Build the tables: `python build_edge_tables.py --config scn.config.json`.
-4. Verify: `python verify_edge_sync.py --config scn.config.json --connector <dir with connector.py and requirements.txt> --work <scratch>`
-   (CUBRID: `build_edge_tables.py --config ... --verify connector.py --work <scratch>`).
-5. Scenarios: copy `scenarios_rewrite.py` next to the connector's `connector.py` and `requirements.txt` (the runner copies `connector.py` from its own folder),
-   then `python scenarios_rewrite.py --config scn.config.json --work <scratch>`. About 2 minutes. It rebuilds the fixture (`customers` ids <= 1,000,
+4. Verify: `python verify_edge_sync.py --config scn.config.json --connector <connector folder, e.g. ../../h2> --work <scratch>`
+   (CUBRID: `build_edge_tables.py --config ... --verify ../../cubrid/connector.py --work <scratch>`; Mimer: `--connector ../../mimer/connector.py`; both copy the whole folder.).
+5. Scenarios: run `python <db>/scenarios.py --config scn.config.json --work <scratch>` from the repo root (the runner copies every module and `drivers/` from its own folder, so it tests the code that is in the repo). About 2 minutes. It rebuilds the fixture (`customers` ids <= 1,000,
    `orders` ids <= 10,000) at the start; the Mimer runner also rebuilds it at the end. After any run, rebuild the fixture before pointing a Fivetran connection at the schema.
 
 Run long jobs with `nohup ... > file 2>&1 < /dev/null &`; an ssh call that keeps a background process attached to its output hangs.
 
-## Why `scenarios_rewrite.py` and not `<db>/scenarios.py`
+## How the scenario runners patch the connector
 
-The original runners patch the connector's source by exact text, so a scenario can crash or interleave writes at a known point
-(scenario 7: crash after 5 checkpoints; scenario 12: writes from a second connection between two queries). The rewritten connectors
-renamed the constants (`CHECKPOINT_ROW_CAP` is now `__CHECKPOINT_ROW_CAP`, `BATCH_SIZE` is `__BATCH_ROWS` in H2, and so on) and
-dropped the `_Checkpointer` class and the `timer` object, so those patches no longer apply. Only `crash_after_checkpoints` and the
-scenario 12 hook changed (plus Mimer's SQLHOSTS handling and its scenario 6 error text); each `sub()` still asserts that its target appears exactly once, so
-a future connector change fails loudly instead of silently testing nothing. The scenario bodies and expectations are unchanged.
+Scenarios 7 (crash after 5 checkpoints) and 12 (writes from a second connection between two queries) run patched copies of the
+connector so the failure happens at a known point. The connector is split into modules, so each patch is a function of the
+dict of module sources (`patch(files)`): `sub_in(files, "sync.py", old, new)` changes one module, `sub_any(files, old, new)`
+changes whichever module holds `old`. Both assert that the target appears exactly once, so a connector change fails loudly
+instead of silently testing nothing. The patches lower the row caps (`__CHECKPOINT_ROW_CAP`, `__MIN_CHECKPOINT_ROW_CAP`, the batch
+or fetch sizes, `ROWS_PER_QUERY` in Exasol's `constants.py`) to 1,000 and inject a counter or a hook into `sync.py`. To check that the
+patches still apply after a connector change without a database, run the patch functions on the module sources
+(see `tests/csdk/README.md`).
 
 Scenario 7 crashes at a different place per database (3,000 orders delivered for H2 and CUBRID, 4,000 for Exasol and Mimer) because the
 checkpoint counter counts different checkpoints: H2 and CUBRID wrap every checkpoint call, Exasol and Mimer count only the row-cap checkpoints

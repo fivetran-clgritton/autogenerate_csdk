@@ -50,18 +50,27 @@ def upserts_by_table(text):
     return {m.group(1): int(m.group(2)) for m in re.finditer(r"^\s*([\w.\"{} ]+?)\s*\|\s*(\d+)\s*$", text, re.M)}
 
 
+def copy_connector(source_dir, dest):
+    """Copy every connector module, requirements.txt and drivers/ from source_dir into dest."""
+    for name in sorted(os.listdir(source_dir)):
+        path = os.path.join(source_dir, name)
+        if (name.endswith(".py") and name != "scenarios.py") or name == "requirements.txt":
+            shutil.copy(path, dest)
+        elif name == "drivers" and os.path.isdir(path):
+            shutil.copytree(path, os.path.join(dest, name), dirs_exist_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", required=True)
-    parser.add_argument("--connector", required=True, help="directory holding connector.py and requirements.txt")
+    parser.add_argument("--connector", required=True, help="directory holding the connector modules (connector.py, ...) and requirements.txt")
     parser.add_argument("--work", required=True)
     args = parser.parse_args()
 
     work = os.path.abspath(args.work)
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
-    for name in ("connector.py", "requirements.txt"):
-        shutil.copy(os.path.join(args.connector, name), work)
+    copy_connector(args.connector, work)
     base = json.load(open(args.config))
 
     def write_config(name, **overrides):

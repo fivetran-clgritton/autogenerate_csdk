@@ -1,12 +1,12 @@
 {
   "host": "<EXASOL_HOST>",
-  "port": "8563",
+  "port": "",
   "username": "<EXASOL_USER>",
   "password": "<EXASOL_PASSWORD>",
-  "validate_certificate": "true",
+  "validate_certificate": "",
   "schemas": "",
   "include_tables": "",
   "exclude_tables": "",
-  "cursor_columns": "updated_at",
+  "cursor_columns": "",
   "cursor_overrides": ""
 }

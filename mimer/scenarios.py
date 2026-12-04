@@ -8,7 +8,7 @@ Usage (on the VM, with a scratch config that holds the connection settings):
 The fixture is rebuilt in the FTTest schema (databank FTTESTDB) from the seeded tables (customers id <= 1000,
 orders id <= 10000); the seeded SYSADM tables are only read. Mimer has no CREATE TABLE ... AS SELECT, so the
 fixture tables are created with the seeded column definitions and filled with INSERT ... SELECT. Each sync is a
-`fivetran debug` run of a copy of connector.py in a work directory, and after every scenario the whole
+`fivetran debug` run of a copy of the connector modules in a work directory, and after every scenario the whole
 destination is compared field by field with the source. Scenarios 7 and 12 run patched copies of the connector
 (an injected crash; writes from a second connection in the middle of a read), so they are deterministic.
 Needs mimerpy and duckdb (the `fivetran` CLI's Python has duckdb).
@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from datetime import datetime
 from decimal import Decimal
 
@@ -44,9 +45,21 @@ ORDERS = f"{SCHEMA}.orders"
 
 
 def sub(text, old, new):
-    """Replace exactly one occurrence, so a patch fails loudly if connector.py changes."""
+    """Replace exactly one occurrence, so a patch fails loudly if the connector changes."""
     assert text.count(old) == 1, f"patch target not found exactly once: {old!r}"
     return text.replace(old, new)
+
+
+def sub_in(files, name, old, new):
+    """Patch one module of the connector (files maps module name to source text)."""
+    files[name] = sub(files[name], old, new)
+
+
+def sub_any(files, old, new):
+    """Patch whichever module holds `old`; it must occur exactly once in the whole connector."""
+    holders = [name for name, text in files.items() if old in text]
+    assert len(holders) == 1, f"patch target found in {len(holders)} modules ({holders}): {old!r}"
+    sub_in(files, holders[0], old, new)
 
 
 def _set_nclob_chunked(statement_ptr, parameter_number, text):
@@ -71,7 +84,25 @@ def _set_nclob_chunked(statement_ptr, parameter_number, text):
     return int(rc)
 
 
+_SQLHOSTS = {"dir": None}
+
+
+def ensure_sqlhosts(base):
+    """Point the Mimer client at an SQLHOSTS file (mimerpy resolves the database name through MIMER_SQLHOSTS; without
+    it, connect() fails with -21180 "Error opening SQLHOSTS file"). The file is written from host / port / database
+    in the config, in the same form the connector writes its own, so the runner does not depend on a root-owned file."""
+    if _SQLHOSTS["dir"] is None:
+        _SQLHOSTS["dir"] = tempfile.mkdtemp(prefix="mimer_sqlhosts_")
+    database = base.get("database") or "mimerdb"
+    path = os.path.join(_SQLHOSTS["dir"], "sqlhosts")
+    with open(path, "w") as f:
+        f.write(f"REMOTE:\n   {database}    {base.get('host') or 'localhost'}    ''    ''    {base.get('port') or 1360}\n")
+    os.environ["MIMER_SQLHOSTS"] = path
+    return path
+
+
 def connect(base):
+    ensure_sqlhosts(base)
     conn = mimerpy.connect(dsn=base.get("database") or "mimerdb", user=base.get("username") or "SYSADM",
                            password=base["password"])
     conn.autocommit = True
@@ -130,7 +161,7 @@ class Runner:
         return path
 
     def project(self, name, patch=None):
-        """A fresh project directory with a (possibly patched) copy of connector.py and an empty state."""
+        """A fresh project directory with a (possibly patched) copy of the connector modules and an empty state."""
         path = os.path.join(self.work, name)
         shutil.rmtree(path, ignore_errors=True)
         os.makedirs(path)
@@ -141,11 +172,21 @@ class Runner:
         return path
 
     def install(self, path, patch=None):
-        source = open(os.path.join(HERE, "connector.py")).read()
+        """Copy every connector module (and drivers/) into the project directory, applying the patch if any."""
+        files = {}
+        for name in sorted(os.listdir(HERE)):
+            if name.endswith(".py") and name != os.path.basename(__file__):
+                with open(os.path.join(HERE, name)) as f:
+                    files[name] = f.read()
         if patch:
-            source = patch(source)
-        with open(os.path.join(path, "connector.py"), "w") as f:
-            f.write(source)
+            patch(files)
+        for name, text in files.items():
+            with open(os.path.join(path, name), "w") as f:
+                f.write(text)
+        drivers = os.path.join(HERE, "drivers")
+        if os.path.isdir(drivers):
+            shutil.rmtree(os.path.join(path, "drivers"), ignore_errors=True)
+            shutil.copytree(drivers, os.path.join(path, "drivers"))
 
     def sync(self, path, label, config=None):
         self.log_seq += 1
@@ -260,48 +301,64 @@ class Runner:
 
 
 def crash_after_checkpoints(count):
-    """Checkpoint every 1,000 rows and raise after the given number of checkpoints (scenario 7)."""
-    def patch(source):
-        source = sub(source, "CHECKPOINT_ROW_CAP = 100_000", "CHECKPOINT_ROW_CAP = 1_000")
-        source = sub(source, "MIN_CHECKPOINT_ROW_CAP = 10_000", "MIN_CHECKPOINT_ROW_CAP = 1_000")
-        source = sub(source, "class _Checkpointer:", "_CRASH = {'checkpoints': 0}\n\n\nclass _Checkpointer:")
-        source = sub(source, "        op.checkpoint(state=self.state)\n",
-                     "        op.checkpoint(state=self.state)\n"
-                     "        _CRASH['checkpoints'] += 1\n"
-                     f"        if _CRASH['checkpoints'] >= {count}:\n"
-                     f"            raise RuntimeError('scenario 7: injected failure after {count} checkpoints')\n")
-        return source
+    """Checkpoint every 1,000 rows and raise after the given number of checkpoints (scenario 7).
+
+    The deployed connector has no checkpointer class: its row caps are module constants (`__CHECKPOINT_ROW_CAP`, and
+    `__MIN_CHECKPOINT_ROW_CAP`, the floor for wide tables), and the only mid-table checkpoint is the
+    `op.checkpoint(state=state)` call inside `_upsert_rows` that follows `_is_checkpoint_due(...)`. The end-of-table
+    checkpoints elsewhere are not counted, so the crash always happens mid-table."""
+    def patch(files):
+        sub_any(files, "\n__CHECKPOINT_ROW_CAP = 100_000\n", "\n__CHECKPOINT_ROW_CAP = 1_000\n")
+        sub_any(files, "\n__MIN_CHECKPOINT_ROW_CAP = 10_000\n", "\n__MIN_CHECKPOINT_ROW_CAP = 1_000\n")
+        sub_any(files, "\ndef _upsert_rows(", "\n_CRASH = {'checkpoints': 0}\n\n\ndef _upsert_rows(")
+        sub_any(files, "            op.checkpoint(state=state)\n            rows_since_checkpoint = 0\n",
+                     "            op.checkpoint(state=state)\n"
+                     "            _CRASH['checkpoints'] += 1\n"
+                     f"            if _CRASH['checkpoints'] >= {count}:\n"
+                     f"                raise RuntimeError('scenario 7: injected failure after {count} checkpoints')\n"
+                     "            rows_since_checkpoint = 0\n")
+        return files
     return patch
 
 
 def writes_during_read(hook_path, after_rows):
     """Small fetch batches; once `after_rows` orders rows have been read, run the statements in hook_path on a
-    second connection while the server cursor is still open (scenario 12)."""
-    def patch(source):
-        source = sub(source, "BATCH_SIZE = 10_000", "BATCH_SIZE = 500")
-        source = sub(source, "LOB_BATCH_SIZE = 100", "LOB_BATCH_SIZE = 50")
-        source = sub(source, "def _read_rows(", (
-            "def _scenario_hook(timer, rows):\n"
-            "    if timer.key != 'FTTest.orders' or _HOOK['done']:\n"
+    second connection while the server cursor is still open (scenario 12).
+
+    Anchors in the connector modules: the module constants `__FETCH_ROWS` / `__LOB_FETCH_ROWS` (the orders table has
+    a NCLOB column by then, so the LOB limit applies) and `__ARRAY_SIZE_ROWS` / `__LOB_ARRAY_SIZE_ROWS`, and the
+    `rows = cursor.fetchmany(spec["fetch_rows"])` line in `_read_rows`, which runs between two fetched batches while
+    the cursor is open. The hook connects through `_import_mimerpy()` and finds the database through the SQLHOSTS file
+    the connector itself wrote (MIMER_SQLHOSTS in its process environment)."""
+    def patch(files):
+        sub_any(files, "\n__FETCH_ROWS = 10_000\n", "\n__FETCH_ROWS = 500\n")
+        sub_any(files, "\n__ARRAY_SIZE_ROWS = 1_000\n", "\n__ARRAY_SIZE_ROWS = 500\n")
+        sub_any(files, "\n__LOB_FETCH_ROWS = 100\n", "\n__LOB_FETCH_ROWS = 50\n")
+        sub_any(files, "\n__LOB_ARRAY_SIZE_ROWS = 100\n", "\n__LOB_ARRAY_SIZE_ROWS = 50\n")
+        sub_any(files, "\ndef _read_rows(", (
+            "\n_HOOK = {'done': False, 'rows': 0}\n\n\n"
+            "def _scenario_hook(spec, rows):\n"
+            "    if f\"{spec['schema']}.{spec['table']}\" != 'FTTest.orders' or _HOOK['done']:\n"
             "        return\n"
             "    _HOOK['rows'] += rows\n"
             f"    if _HOOK['rows'] < {after_rows}:\n"
             "        return\n"
             "    _HOOK['done'] = True\n"
             "    import json\n"
-            f"    spec = json.load(open({hook_path!r}))\n"
-            "    hook_conn = _mimerpy().connect(dsn=spec['dsn'], user=spec['user'], password=spec['password'])\n"
+            "    from connection import _import_mimerpy\n"
+            f"    spec_file = json.load(open({hook_path!r}))\n"
+            "    hook_conn = _import_mimerpy().connect(dsn=spec_file['dsn'], user=spec_file['user'], password=spec_file['password'])\n"
             "    hook_conn.autocommit = True\n"
             "    hook_cursor = hook_conn.cursor()\n"
-            "    for statement in spec['statements']:\n"
+            "    for statement in spec_file['statements']:\n"
             "        hook_cursor.execute(statement)\n"
             "    hook_cursor.close()\n"
             "    hook_conn.close()\n"
-            "    log.info(f\"scenario 12: ran {len(spec['statements'])} statements on a second connection after {_HOOK['rows']} rows\")\n"
-            "\n\n_HOOK = {'done': False, 'rows': 0}\n\n\ndef _read_rows("))
-        source = sub(source, "            rows = cursor.fetchmany(batch_size)\n",
-                     "            _scenario_hook(timer, len(batch))\n            rows = cursor.fetchmany(batch_size)\n")
-        return source
+            "    log.info(f\"scenario 12: ran {len(spec_file['statements'])} statements on a second connection after {_HOOK['rows']} rows\")\n"
+            "\n\ndef _read_rows("))
+        sub_any(files, "            rows = cursor.fetchmany(spec[\"fetch_rows\"])\n",
+                     "            _scenario_hook(spec, len(batch))\n            rows = cursor.fetchmany(spec[\"fetch_rows\"])\n")
+        return files
     return patch
 
 
@@ -355,7 +412,9 @@ def run(r: Runner):
     before = open(os.path.join(main, "state.json")).read()
     res = r.sync(main, "s06_outage", config=r.bad_port_config)
     after = open(os.path.join(main, "state.json")).read()
-    error = next((line.strip() for line in res["text"].splitlines() if "Cannot reach Mimer" in line), "")
+    # The connector retries a refused connection three times with backoff (5 s, 10 s) and then fails schema() with
+    # "Could not connect to Mimer SQL at <host>:<port> after 3 attempts: ..."; the retries are warnings with the same prefix.
+    error = next((line.strip() for line in res["text"].splitlines() if "Could not connect to Mimer SQL" in line and "after 3 attempts" in line), "")
     outage_problems = []
     if res["ok"] or res["rc"] == 0:
         outage_problems.append("sync against a closed port did not fail")
@@ -511,11 +570,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", required=True, help="scratch config with host, port, database, username, password")
     parser.add_argument("--work", required=True, help="work directory (recreated)")
+    parser.add_argument("--fixture-only", action="store_true", help="only rebuild the baseline fixture and exit")
     args = parser.parse_args()
     r = Runner(args.config, args.work)
+    if args.fixture_only:
+        r.build_fixture()
+        print("Baseline fixture restored.")
+        return
     try:
         run(r)
     finally:
+        # The scenarios leave the fixture modified: put the baseline back (customers id <= 1000, orders id <= 10000)
+        try:
+            try:
+                r.build_fixture()
+            except Exception:  # the runner's connection is closed if a scenario stopped in the middle of scenario 12
+                r.src = connect(r.base)
+                r.build_fixture()
+            print("\nBaseline fixture restored.")
+        except Exception as error:
+            print(f"\nFIXTURE NOT RESTORED: {error}")
         print("\n| # | Scenario | Result | Detail |\n|---|---|---|---|")
         for number, name, verdict, detail in r.results:
             print(f"| {number} | {name} | {verdict} | {detail} |")

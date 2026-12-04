@@ -357,13 +357,30 @@ https://claude.ai/artifact/GhkQhLXsQFxPXWyd3A4NjR
 | `DOCKER_HUB_USER` | Docker Hub username (for pulling `vertica/vertica-ce`) |
 | `DOCKER_HUB_TOKEN` | Docker Hub personal access token |
 
+## Current state of the five database connectors (2026-12-04)
+
+`iris/`, `exasol/`, `cubrid/`, `h2/` and `mimer/` hold the rewritten connectors (8 modules each, `README.md` for customers, `NOTES.md` for maintainers), the same code that goes into `community_connectors`, plus the maintainer material. Where things are:
+
+| What | Where |
+|---|---|
+| Connector code and customer docs | `<db>/` |
+| Maintainer notes (layout, types, results, known limits) | `<db>/NOTES.md` |
+| Edge-case tables and 12-scenario runners | `edge_tables/`, `<db>/scenarios.py` |
+| Source-vs-Snowflake harness, type and string checks, mutation test | `verify/` |
+| Failure-midway fault injection, type probes, scenario patch check | `tests/csdk/` |
+| Deploy, sync and resync against Fivetran | `deploy/` |
+| What the SDK does with types, truncates and checkpoints; why the type rule is what it is | `docs/csdk-findings.md` |
+| Notes of the first-draft connectors | `docs/first-draft-notes/` |
+
+Open items: Mimer's native library cannot be redistributed yet; IRIS `MONEY` arrives as NULL; H2 `NUMERIC(38,38)` arrives as FLOAT; there is no IRIS scenario runner.
+
 ## Handoff / current state (2026-11-22)
 
 - Everything is merged to `main` (seeding fixes PR #3; the Exasol, CUBRID, H2 and Mimer connectors PRs #4-#7). New work branches from `main`; the main checkout on the VM is on `main`. Each port agent's worktree (`~/wt-<db>`) is still there, with its test schema in its database.
 - VM state outside the repo: `gh` installed and logged in (OAuth device login, 2026-11-22; can push and open PRs); git identity set in this checkout; JDBC/driver deps for `fivetran debug` in `~/connector-deps` (use `PYTHONPATH=~/connector-deps`); VM compose backup at `/opt/sdk-test-dbs/docker-compose.yml.bak-20261120233821`; Geode PDX persistence configured in its cluster config; Mimer `SEEDDB` databank created; CUBRID `dba` password set.
 - Scratch `fivetran debug` config/state files live in each session's scratchpad and are lost between sessions. Recreate them from the password table above, outside the repo. IRIS state is `{"tables": {"<schema>.<table>": {...}}}` (see the porting guide); the old connectors use Geode `{"<region>": {"last_updated_at": "<ISO ts>"}}`, Exasol `{"<table>": {"updated_at": "..."}}`, the rest `{"<table>_cursor": "..."}`. Mimer also needs `MIMER_SQLHOSTS=/opt/sdk-test-dbs/sqlhosts`.
 - **Edge-case tables are scripted** (2026-12-02). They used to be built by hand and were lost when the VM was rebuilt on 2026-12-01. `edge_tables/<db>/build_edge_tables.py` rebuilds them in each database's test schema (`FTTEST`, or `FTTest` for IRIS and Mimer), and `edge_tables/README.md` says how to run them, what each table tests, the results of the 2026-12-02 runs and what is not covered. IRIS's `FTTest` holds `typesdemo`, `typeguess`, `strguess`, `compositepk`, `nopk`, `coll_ide`, `coll-ide`, `colcoll`, `CamelCase` and `camel_case`; none of it is seeded data. After any change to a database or a connector, rebuild the tables rather than recreating them by hand, and update the script if the test needs a new table.
-- **Scenario runners for the rewritten connectors:** `edge_tables/<db>/scenarios_rewrite.py` (Exasol, H2, CUBRID, Mimer). The `<db>/scenarios.py` files patch the first-draft connectors' source by exact text and do not apply to the versions in `community_connectors`.
+- **Scenario runners:** `<db>/scenarios.py` (Exasol, H2, CUBRID, Mimer) now test the rewritten, split connectors that are in this folder (2026-12-04): they copy every module and patch by exact text across modules. `python tests/csdk/check_scenario_patches.py <db>` checks the patches without a database. The first-draft runners are in git history (before this change); the first-draft notes are in `docs/first-draft-notes/`. The runners have not been re-run on the VM since the split.
 - Seeded data: `seed_data.py` creates Exasol's primary keys as disabled constraints (`CUSTOMERS_PK`, `ORDERS_PK`, the same ones that were first added by hand), and adds them to existing tables on a reseed. CUBRID's database charset is iso88591 but some seeded text holds UTF-8 bytes, which reads back garbled (see `cubrid/NOTES.md`).
 
 ## Next Steps

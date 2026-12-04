@@ -5,7 +5,7 @@ Usage (on the VM, with a scratch config that holds the connection settings):
     /usr/bin/python3 exasol/scenarios.py --config <scratch>/config.json --work <scratch>/scenarios
 
 The fixture is rebuilt in the FTTEST schema from the seeded tables (customers id <= 1000, orders id <= 10000);
-the seeded TESTDB tables are only read. Each sync is a `fivetran debug` run of a copy of connector.py in a work
+the seeded TESTDB tables are only read. Each sync is a `fivetran debug` run of a copy of the connector modules in a work
 directory, and after every scenario the whole destination is compared field by field with the source.
 Scenarios 7 and 12 run patched copies of the connector (an injected crash; writes from a second connection
 between queries), so they are deterministic. Needs pyexasol and duckdb (the `fivetran` CLI's Python has both).
@@ -30,9 +30,21 @@ FIXTURE = {"CUSTOMERS": 1000, "ORDERS": 10000}
 
 
 def sub(text, old, new):
-    """Replace exactly one occurrence, so a patch fails loudly if connector.py changes."""
+    """Replace exactly one occurrence, so a patch fails loudly if the connector changes."""
     assert text.count(old) == 1, f"patch target not found exactly once: {old!r}"
     return text.replace(old, new)
+
+
+def sub_in(files, name, old, new):
+    """Patch one module of the connector (files maps module name to source text)."""
+    files[name] = sub(files[name], old, new)
+
+
+def sub_any(files, old, new):
+    """Patch whichever module holds `old`; it must occur exactly once in the whole connector."""
+    holders = [name for name, text in files.items() if old in text]
+    assert len(holders) == 1, f"patch target found in {len(holders)} modules ({holders}): {old!r}"
+    sub_in(files, holders[0], old, new)
 
 
 class Runner:
@@ -84,7 +96,7 @@ class Runner:
         return path
 
     def project(self, name, patch=None):
-        """A fresh project directory with a (possibly patched) copy of connector.py and an empty state."""
+        """A fresh project directory with a (possibly patched) copy of the connector modules and an empty state."""
         path = os.path.join(self.work, name)
         shutil.rmtree(path, ignore_errors=True)
         os.makedirs(path)
@@ -95,11 +107,21 @@ class Runner:
         return path
 
     def install(self, path, patch=None):
-        source = open(os.path.join(HERE, "connector.py")).read()
+        """Copy every connector module (and drivers/) into the project directory, applying the patch if any."""
+        files = {}
+        for name in sorted(os.listdir(HERE)):
+            if name.endswith(".py") and name != os.path.basename(__file__):
+                with open(os.path.join(HERE, name)) as f:
+                    files[name] = f.read()
         if patch:
-            source = patch(source)
-        with open(os.path.join(path, "connector.py"), "w") as f:
-            f.write(source)
+            patch(files)
+        for name, text in files.items():
+            with open(os.path.join(path, name), "w") as f:
+                f.write(text)
+        drivers = os.path.join(HERE, "drivers")
+        if os.path.isdir(drivers):
+            shutil.rmtree(os.path.join(path, "drivers"), ignore_errors=True)
+            shutil.copytree(drivers, os.path.join(path, "drivers"))
 
     def sync(self, path, label, config=None):
         self.log_seq += 1
@@ -214,42 +236,55 @@ class Runner:
 
 
 def crash_after_checkpoints(count):
-    """Checkpoint every 1,000 rows and raise after the given number of checkpoints (scenario 7)."""
-    def patch(source):
-        source = sub(source, "CHECKPOINT_ROW_CAP = 100_000", "CHECKPOINT_ROW_CAP = 1_000")
-        source = sub(source, "MIN_CHECKPOINT_ROW_CAP = 10_000", "MIN_CHECKPOINT_ROW_CAP = 1_000")
-        source = sub(source, "class _Checkpointer:", "_CRASH = {'checkpoints': 0}\n\n\nclass _Checkpointer:")
-        source = sub(source, "        op.checkpoint(state=self.state)\n",
-                     "        op.checkpoint(state=self.state)\n"
-                     "        _CRASH['checkpoints'] += 1\n"
-                     f"        if _CRASH['checkpoints'] >= {count}:\n"
-                     f"            raise RuntimeError('scenario 7: injected failure after {count} checkpoints')\n")
-        return source
+    """Checkpoint every 1,000 rows and raise after the given number of row-cap checkpoints (scenario 7).
+
+    The rewritten connector has no checkpointer class: _upsert_rows calls op.checkpoint(state=state) when
+    __CHECKPOINT_ROW_CAP rows (or __CHECKPOINT_INTERVAL_SECONDS) have passed. Lower both row-cap constants
+    to 1,000 and count the checkpoints made inside _upsert_rows (the end-of-table checkpoints are not counted).
+    """
+    def patch(files):
+        sub_any(files, "__CHECKPOINT_ROW_CAP = 100_000", "__CHECKPOINT_ROW_CAP = 1_000")
+        sub_any(files, "__MIN_CHECKPOINT_ROW_CAP = 10_000", "__MIN_CHECKPOINT_ROW_CAP = 1_000")
+        sub_any(files, "def _upsert_rows(", "_CRASH = {'checkpoints': 0}\n\n\ndef _upsert_rows(")
+        sub_any(files, "            op.checkpoint(state=state)\n            rows_since_checkpoint = 0\n",
+                     "            op.checkpoint(state=state)\n"
+                     "            _CRASH['checkpoints'] += 1\n"
+                     f"            if _CRASH['checkpoints'] >= {count}:\n"
+                     f"                raise RuntimeError('scenario 7: injected failure after {count} checkpoints')\n"
+                     "            rows_since_checkpoint = 0\n")
+        return files
     return patch
 
 
 def writes_between_queries(hook_path):
-    """1,000 rows per query; before the third ORDERS query, run the statements in hook_path on a second connection."""
-    def patch(source):
-        source = sub(source, "ROWS_PER_QUERY = 500_000", "ROWS_PER_QUERY = 1_000")
-        source = sub(source, "def _read_rows(", (
-            "def _scenario_hook(timer):\n"
-            "    if timer.key != 'FTTEST.ORDERS' or timer.queries != 2 or _HOOK['done']:\n"
+    """1,000 rows per query; before the third ORDERS query, run the statements in hook_path on a second connection.
+
+    The rewritten connector builds each query in _read_rows (`sql = _build_select_sql(...)`) and starts it in
+    _fetch_batches. The hook is called right after the SQL is built and counts the queries of FTTEST.ORDERS.
+    """
+    def patch(files):
+        sub_in(files, "constants.py", "\nROWS_PER_QUERY = 500_000\n", "\nROWS_PER_QUERY = 1_000\n")
+        sub_any(files, "def _read_rows(", (
+            "_HOOK = {'done': False, 'queries': 0}\n\n\n"
+            "def _scenario_hook(spec):\n"
+            "    import json\n"
+            "    if get_table_key(spec) != 'FTTEST.ORDERS' or _HOOK['done']:\n"
+            "        return\n"
+            "    _HOOK['queries'] += 1\n"
+            "    if _HOOK['queries'] != 3:\n"
             "        return\n"
             "    _HOOK['done'] = True\n"
-            f"    spec = json.load(open({hook_path!r}))\n"
-            "    hook_conn = pyexasol.connect(dsn=spec['dsn'], user=spec['user'], password=spec['password'],\n"
-            "                                 websocket_sslopt=spec['sslopt'], autocommit=True)\n"
-            "    for statement in spec['statements']:\n"
+            f"    spec_file = json.load(open({hook_path!r}))\n"
+            "    hook_conn = pyexasol.connect(dsn=spec_file['dsn'], user=spec_file['user'], password=spec_file['password'],\n"
+            "                                 websocket_sslopt=spec_file['sslopt'], autocommit=True)\n"
+            "    for statement in spec_file['statements']:\n"
             "        hook_conn.execute(statement)\n"
             "    hook_conn.close()\n"
-            "    log.info(f\"scenario 12: ran {len(spec['statements'])} statements on a second connection\")\n"
-            "\n\n_HOOK = {'done': False}\n\n\ndef _read_rows("))
-        source = sub(source, "        statement = conn.execute(sql)\n",
-                     "        _scenario_hook(timer)\n        statement = conn.execute(sql)\n")
-        if "\nimport json" not in source:
-            source = sub(source, "import pyexasol\n", "import json\nimport pyexasol\n")
-        return source
+            "    log.info(f\"scenario 12: ran {len(spec_file['statements'])} statements on a second connection\")\n"
+            "\n\ndef _read_rows("))
+        sub_any(files, "        sql = build_select_sql(spec, order_columns, conditions, after)\n",
+                     "        sql = build_select_sql(spec, order_columns, conditions, after)\n        _scenario_hook(spec)\n")
+        return files
     return patch
 
 

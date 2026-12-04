@@ -233,3 +233,7 @@ connectors/**/configuration.json
 
 # fivetran debug output
 connectors/**/files/
+
+# Local deploy configuration (credentials, connection ids)
+deploy/local/
+deploy/connections.local.env
