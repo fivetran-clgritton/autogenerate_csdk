@@ -35,6 +35,15 @@ and names that collide once Fivetran has converted them (`coll_ide` and `coll-id
 compared). A JSON `null` literal and SQL NULL are treated as equal, because Fivetran stores both as
 NULL.
 
+**Tables without a primary key.** When the connector syncs a table with no declared key
+(insert-only), Fivetran adds `_fivetran_id`, a hash of all the values. The harness then compares the
+table as a set of whole rows (`compare_keyless`) instead of by key, and reports `rows (no primary
+key)` as the mode. Exact duplicate source rows are expected to become one Snowflake row. FAIL: a
+distinct source row is missing in Snowflake, or a row is in Snowflake twice. WARN: Snowflake holds
+rows that are not in the source, which is what an insert-only table does after a source row is
+updated or deleted (the old version stays); the count is reported. Count differences are not a
+failure for these tables. Without a keyless table in the deployed connector, nothing changes.
+
 Results per table: **PASS**, **FAIL** (missing table or column, count differs, missing, extra,
 changed or duplicate rows), **WARN** (compared by count only because the table is larger than
 `max_rows`; table in the source that is not synced; Snowflake table with no source), **SKIP**

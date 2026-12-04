@@ -1,4 +1,4 @@
-from verify.compare import TableData, compare_rows
+from verify.compare import TableData, compare_keyless, compare_rows
 from verify.runner import FAIL, PASS, WARN, verify_connector
 from verify.sources import SourceTable
 
@@ -297,3 +297,81 @@ def test_the_config_can_accept_a_known_type_difference():
     options = {"accept_types": {"FTTEST.MixedCase.NAME": ["bool"]}}
     table = _table(verify_connector("x", "auto_x", source, snowflake, "^AUTO_X_.*", options))
     assert table.status == PASS
+
+
+# --- tables without a primary key: compared as a set of whole rows --------------------------------
+
+
+def _keyless(rows):
+    return TableData(["ID", "NAME"], rows, {"ID": "int", "NAME": "text"})
+
+
+def test_keyless_exact_duplicates_merge_and_null_rows_compare():
+    source = _keyless([(1, "dup"), (1, "dup"), (2, None), (None, "x")])
+    destination = _keyless([(1, "dup"), (2, None), (None, "x")])
+    result = compare_keyless(source, destination)
+    assert result.ok and result.source_rows == 4 and result.source_distinct == 3
+    assert result.destination_rows == 3 and result.extra_count == 0
+
+
+def test_keyless_a_row_that_is_all_null_compares():
+    result = compare_keyless(_keyless([(None, None)]), _keyless([(None, None)]))
+    assert result.ok and result.source_distinct == 1
+
+
+def test_keyless_missing_row_and_duplicate_in_snowflake_fail():
+    source = _keyless([(1, "a"), (2, "b")])
+    destination = _keyless([(1, "a"), (1, "a")])
+    result = compare_keyless(source, destination)
+    assert not result.ok
+    assert result.missing_count == 1 and result.duplicate_count == 1
+    assert result.missing_in_destination == [("2", "b")]
+
+
+def test_keyless_rows_only_in_snowflake_are_counted_but_do_not_fail():
+    source = _keyless([(1, "a")])
+    destination = _keyless([(1, "a"), (1, "old"), (3, "gone")])
+    result = compare_keyless(source, destination)
+    assert result.ok and result.extra_count == 2
+
+
+def test_keyless_rows_flagged_deleted_are_not_compared():
+    source = _keyless([(1, "a")])
+    destination = TableData(
+        ["ID", "NAME", "_FIVETRAN_DELETED"],
+        [(1, "a", False), (2, "b", True)],
+        {"ID": "int", "NAME": "text"},
+    )
+    result = compare_keyless(source, destination)
+    assert result.ok and result.deleted_in_destination == 1 and result.extra_count == 0
+
+
+def _keyless_run(source_rows, snowflake_rows):
+    table = SourceTable("FTTEST", "MixedCase", ["ID", "NAME"], [])
+    source = FakeSource([table], {"FTTEST.MixedCase": source_rows})
+    return verify_connector(
+        "x", "auto_x", source, _snowflake(snowflake_rows), "^AUTO_X_.*"
+    ).tables[0]
+
+
+def test_runner_passes_a_keyless_table_whose_duplicates_merged():
+    outcome = _keyless_run(
+        [("1", "dup"), ("1", "dup"), ("2", "b")],
+        [(1, "dup", False), (2, "b", False)],
+    )
+    assert outcome.status == PASS and outcome.mode == "rows (no primary key)"
+    assert outcome.source_count == 3 and outcome.destination_count == 2
+    assert any("3 source rows are 2 distinct" in n for n in outcome.notes)
+
+
+def test_runner_fails_a_keyless_table_with_a_missing_or_duplicated_row():
+    missing = _keyless_run([("1", "a"), ("2", "b")], [(1, "a", False)])
+    assert missing.status == FAIL and any("1 source rows missing" in n for n in missing.notes)
+    duplicated = _keyless_run([("1", "a")], [(1, "a", False), (1, "a", False)])
+    assert duplicated.status == FAIL and any("1 rows duplicated" in n for n in duplicated.notes)
+
+
+def test_runner_warns_when_an_insert_only_table_kept_an_old_row():
+    outcome = _keyless_run([("1", "new")], [(1, "new", False), (1, "old", False)])
+    assert outcome.status == WARN
+    assert any("1 rows are in Snowflake but not in the source" in n for n in outcome.notes)

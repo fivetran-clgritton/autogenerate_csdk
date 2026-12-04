@@ -7,12 +7,14 @@ Cases that are not connector defects are reported as notes or WARN, not FAIL:
 - an empty table (Fivetran creates no data columns for it),
 - a column that is NULL in every source row (Fivetran creates no column for it),
 - names that collide once Fivetran has converted them (only one value can be kept; not compared).
+
+A table with no primary key is compared as a set of whole rows (compare.compare_keyless).
 """
 
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from .compare import TableData, compare_rows
+from .compare import TableData, compare_keyless, compare_rows
 from .naming import destination_schema, fivetran_name, fuzzy_key
 from .typecheck import DELIVERED_AS_TEXT, MISMATCH, NOT_CHECKED, check_table
 
@@ -256,7 +258,10 @@ def _verify_table(
 
     outcome.source_count = source.count(table)
     outcome.destination_count = snowflake.count(schema, dest_table, has_flag)
-    if outcome.source_count != outcome.destination_count:
+    keyless = not table.primary_key
+    # A keyless table is insert-only and exact duplicates merge, so the counts differ legitimately;
+    # its rows are compared as a set below.
+    if not keyless and outcome.source_count != outcome.destination_count:
         outcome.fail(
             f"row count differs: source {outcome.source_count}, Snowflake {outcome.destination_count}"
         )
@@ -311,9 +316,33 @@ def _verify_table(
     projected = [tuple(row[p] for p in positions) for row in source_rows]
 
     dest_order = list(column_map.values()) + (["_FIVETRAN_DELETED"] if has_flag else [])
+    source_data = TableData(list(column_map.values()), projected, kinds)
+    destination_data = TableData(
+        dest_order, snowflake.read(schema, dest_table, dest_order), kinds
+    )
+    if keyless:
+        differences = compare_keyless(source_data, destination_data, sample)
+        outcome.mode = "rows (no primary key)"
+        outcome.notes.append(
+            f"no primary key: compared as a set of rows; {differences.source_rows} source rows are "
+            f"{differences.source_distinct} distinct (Fivetran merges exact duplicates), "
+            f"{differences.destination_rows} rows in Snowflake"
+        )
+        if differences.extra_count:
+            outcome.warn(
+                f"{differences.extra_count} rows are in Snowflake but not in the source (insert-only "
+                "tables keep the old version of a changed or deleted row)"
+            )
+        if differences.missing_count or differences.duplicate_count:
+            outcome.fail(
+                f"{differences.missing_count} source rows missing in Snowflake, "
+                f"{differences.duplicate_count} rows duplicated in Snowflake"
+            )
+        outcome.differences = differences
+        return
     differences = compare_rows(
-        TableData(list(column_map.values()), projected, kinds),
-        TableData(dest_order, snowflake.read(schema, dest_table, dest_order), kinds),
+        source_data,
+        destination_data,
         [column_map[k] for k in table.primary_key],
         sample,
     )
