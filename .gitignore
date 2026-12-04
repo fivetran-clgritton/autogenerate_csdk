@@ -233,3 +233,9 @@ connectors/**/configuration.json
 
 # fivetran debug output
 connectors/**/files/
+
+# verify harness: local config, dumps and reports (may hold data or secrets)
+verify/local*.json
+verify/reports/
+verify/dumps/
+*.source.json.gz
