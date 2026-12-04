@@ -14,6 +14,9 @@ from fivetran_connector_sdk import Operations as op
 # For opening sessions and running queries
 from connection import IrisSession, fetch_rows
 
+# For the row id that orders a table without a primary key
+from constants import ROW_ID_COLUMN
+
 # For building SQL text and quoting identifiers
 from sql_builder import build_param_expr, build_select_sql, get_table_key, quote_identifier
 
@@ -42,12 +45,15 @@ def _find_column(spec: dict, name: str) -> dict:
 
 def _get_key_columns(spec: dict) -> list:
     """
-    Look up the primary-key column specs of a table, in key order.
+    Look up the column specs that make the order of a table's rows unique: its primary key, in key
+    order, or the row id %ID when it has no primary key.
     Args:
         spec: the table spec built by discover.
     Returns:
         A list of column specs.
     """
+    if not spec["primary_key"]:
+        return [ROW_ID_COLUMN]
     return [_find_column(spec, name) for name in spec["primary_key"]]
 
 
@@ -104,7 +110,11 @@ def _read_rows(
     converters = [get_converter(column) for column in spec["columns"]]
     # Where each keyset value sits in the row. Keyset columns are delivered columns and are
     # selected only once: IRIS rejects ORDER BY on a column selected twice as ambiguous.
-    key_positions = [names.index(column["name"]) for column in order_columns]
+    # The row id %ID is not a delivered column: build_select_sql selects it after the columns.
+    key_positions = [
+        len(names) if column.get("is_row_id") else names.index(column["name"])
+        for column in order_columns
+    ]
 
     while True:
         sql, query_params = build_select_sql(spec, order_columns, conditions, params, after)

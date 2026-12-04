@@ -9,6 +9,7 @@ They run on the test VM against the real source databases and need the `verify/`
 | `typecheck_sync.sh <db>...` | Fresh `fivetran debug` sync of each connector from this repo into `$CSDK_WORK_DIR/tc/<db>` (the local DuckDB warehouse is `files/warehouse.db`). |
 | `show_column_types.py <db>...` | Prints the column types the SDK chose for each table in that warehouse. |
 | `big_values.py <db>...` | Lists BIGINT columns whose values pass 2^53 (these were typed FLOAT before the LONG declaration). |
+| `keyless_check.py --connector <dir> --config <scratch config> --schema S --table T --expected-rows N [--cursor-columns X]` | Syncs one table that has no primary key twice with `fivetran debug` and checks: both syncs succeed, exactly one "no primary key ... insert-only" warning, one destination row per distinct source row (exact duplicates merge), and no new rows on the second sync. Pass `--cursor-columns` with a name the table does not have to test the full-reload path. Run on the VM. |
 | `check_scenario_patches.py <db>...` | No database needed. Applies the scenario 7 and 12 patches from `<db>/scenarios.py` to the modules in this repo and fails if a patch target is not found exactly once or the patched code has undefined names (needs `pyflakes`). Run it after every connector change. |
 
 Environment: `CSDK_CONFIG_DIR` (default `~/verify-run/local`, `<db>.config.json` per database), `CSDK_WORK_DIR` (default `~/csdk-debug`), `CSDK_CONNECTOR_ROOT` (default: this repo),

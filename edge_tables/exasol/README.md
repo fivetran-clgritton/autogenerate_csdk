@@ -27,16 +27,17 @@ Neither script prints the password.
 | `TYPESDEMO` | 6 rows, 21 columns: BOOLEAN, CHAR (UTF8, ASCII), VARCHAR (UTF8, ASCII), DECIMAL(9,0), (18,0), (10,2), (36,0), (36,18), DOUBLE, DATE, TIMESTAMP(3), TIMESTAMP(9), TIMESTAMP(6) WITH LOCAL TIME ZONE, INTERVAL YEAR TO MONTH, INTERVAL DAY TO SECOND, GEOMETRY, HASHTYPE. Rows: typical; extremes (18-digit and 36-digit DECIMAL, DOUBLE -1e300, DATE 0001-01-01, TIMESTAMP 9999-12-31, quotes/braces/`%s`/backslash/CJK/emoji string); all-NULL; **NULL `updated_at` cursor**; empty strings and strings that look like other types; DOUBLE 1.7e308 and a Berlin DST-ambiguous local timestamp | Declared types (LONG, DECIMAL(p,s), DOUBLE, NAIVE_DATETIME, UTC_DATETIME, NAIVE_DATE, STRING), no type guessing from string content, no float32 narrowing, DECIMAL up to 36 digits exact, local-time-zone to UTC, microsecond truncation of TIMESTAMP(9), NULL-cursor rows re-sent every sync |
 | `STRPK` | VARCHAR primary key `K` (`it's`, `say "hi"`, `{x}`, `{0}`, `100%`, backslash, unicode incl. emoji, leading/trailing spaces, `semi;colon -- not a comment`, `a`, `B`, `plain`), TIMESTAMP(9) cursor with nanosecond ties (3 rows at `...000000002`, 2 at `...001`, 4 at `...003`) | Keyset literals for string keys, `>=` boundary re-read, tie handling at nanosecond precision, no SQL injection or `str.format` trouble with braces |
 | `COMPOSITEPK` | PK `(A DECIMAL, B VARCHAR)` as a **disabled** constraint, no cursor column | Full reload path (deferred truncate), composite keyset ordering, "disabled primary key" log line |
-| `NOPK` | No primary key (3 rows, two exact duplicates) | Skipped with exactly one `op.warning` |
+| `NOPK` | No primary key (3 rows, two exact duplicates) | Synced insert-only with exactly one `op.warning`; the exact duplicates merge (2 rows arrive) |
 | `odd "name" {x}` | Quotes and braces in the table name; lower-case quoted columns `id`, `lower col`, `{brace}`, `quote"col`; `updated_at` is TIMESTAMP(3) WITH LOCAL TIME ZONE | Identifier quoting, brace-safe SQL building, local-time-zone cursor (CEST 14:00 -> 12:00 UTC, CET 14:00 -> 13:00 UTC) |
 | `Collide`, `COLLIDE` | Same shape, one row each | Destination-name collision: both skipped with one warning |
 | `COLCOLLIDE` | Columns `NAME` and `"Name"` | Column-name collision: table skipped with the same warning |
 
 ## Expected result of `verify_edge_sync.py`
 
-6 tables synced (TYPESDEMO, STRPK, COMPOSITEPK, `odd "name" {x}`, CUSTOMERS, ORDERS), two warnings
-(NOPK; the three collision tables), 5 incremental + 1 full reload, a second sync re-reads exactly 12 rows
-(2 TYPESDEMO + 1 STRPK + 1 odd + 6 COMPOSITEPK + 1 CUSTOMERS + 1 ORDERS).
+7 tables synced (TYPESDEMO, STRPK, COMPOSITEPK, `odd "name" {x}`, NOPK, CUSTOMERS, ORDERS), two warnings
+(NOPK; the three collision tables), 6 incremental + 1 full reload, a second sync re-reads exactly 13 rows
+(2 TYPESDEMO + 1 STRPK + 1 odd + 1 NOPK + 6 COMPOSITEPK + 1 CUSTOMERS + 1 ORDERS). The verifier excludes the harness tables
+FTMUT_FULL and FTMUT_INC, which live in the same schema.
 
 ## What NOTES.md describes that could not be reproduced
 

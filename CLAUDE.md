@@ -163,7 +163,7 @@ These are **general connectors** for customers running these databases, not harn
 
 1. **Discover tables and columns from the database catalog.** Never hardcode table names, column lists, primary keys or cursor columns. Use the source's catalog: `INFORMATION_SCHEMA` (IRIS, Mimer, H2), `EXA_ALL_TABLES` / `EXA_ALL_COLUMNS` / `EXA_ALL_CONSTRAINT_COLUMNS` (Exasol), `db_class` / `db_attribute` / `db_index` (CUBRID), the region list from the dev REST API (Geode, sampling entries for fields), and so on for new databases.
 2. **Let the user scope the sync.** Configuration should allow selecting schemas and including or excluding tables (flat string values, e.g. comma-separated lists, per the SDK's `configuration.json` rules). Exclude system schemas by default.
-3. **Take primary keys from the catalog. Sync only tables that have one** (decided 2026-11-22, first pass). Skip tables without a primary key and list them in one `op.warning`. Without a key, Fivetran hashes every value into `_fivetran_id`, which makes upserts slow and collapses exact-duplicate rows (IRIS test: 5 source rows became 2). Support for them may come later.
+3. **Take primary keys from the catalog. Tables without one are synced insert-only** (first pass 2026-11-22 skipped them; changed 2026-12-04). Declare no primary key for them and list them in one `op.warning`. Without a key, Fivetran hashes every value into `_fivetran_id`: exact-duplicate rows merge (IRIS test: 5 source rows became 2), a changed row of an incremental table arrives as a new row, deletes are not seen, and the hashing is slow on large tables, which the README says. Paging needs a unique order: IRIS orders by `%ID` and H2 by `_ROWID_` (selected after the columns, never delivered); Exasol, CUBRID and Mimer read such a table with one query, ordered only by the cursor column, and resume an interrupted incremental sync at `cursor >=` the last value (re-read rows get the same hash, so they do not duplicate).
 4. **Choose a sync strategy per table.**
    - **Incremental:** when a usable cursor column exists (configurable, defaulting to a convention such as `updated_at`). Read `cursor >= last value` with keyset paging on `(cursor, primary key)`.
    - **Full reload:** for tables with no usable cursor. Use `op.truncate(table, deferred=True)` and then upsert every row, so a failed sync deletes nothing.
@@ -186,7 +186,7 @@ These are **general connectors** for customers running these databases, not harn
 2. **Type sets** (`TIMESTAMP_TYPES`, `DECIMAL_TYPES`, ...): map the catalog's type names. Declare in `schema()` only DECIMAL (precision/scale, max 38), timestamps (`NAIVE_DATETIME` unless the type carries a zone, then `UTC_DATETIME`), dates, booleans and binary. Everything else is inferred.
 3. **Batched reads** (`_read_rows`): `TOP n` becomes `LIMIT n` / `FETCH FIRST n ROWS ONLY` as the dialect needs. `_keyset_condition` expands `(a, b) > (x, y)` into OR/AND form, so it works without row-value comparison. Or replace batching with a server-side cursor where the driver supports one (requirement 5), and verify memory with the full sync.
 4. **Driver quirks**: IRIS returns ordered columns in an internal form unless cast (`_select_expr`). Check your driver: select a timestamp, date and numeric column while ordering by it and look at the Python types that come back.
-5. **Tables without a primary key** are skipped (requirement 3), so every keyset is (cursor, primary key) or the primary key alone; no row-id paging is needed.
+5. **Tables without a primary key** are synced insert-only (requirement 3): IRIS and H2 add their row id (`%ID`, `_ROWID_`) as the last keyset column, the other three read the table with one unchunked query.
 6. **Keep unchanged**: config keys (`schemas`, `include_tables`, `exclude_tables`, `cursor_columns`, `cursor_overrides`), state layout (`{"tables": {"<schema>.<table>": {"mode", "cursor_column", "cursor", "after", "columns"}}}`), `schema=` on every operation, checkpoint cadence (60 s or row cap), deferred truncate for full reloads (not re-issued on resume), NULL-cursor re-send, strategy-change reset, drift warnings.
 
 Test with the same steps IRIS used: small edge-case tables in a separate schema (string PK, composite PK, no PK (must be skipped with a warning), nullable cursor with NULLs, every column type), a second sync after add/drop column + update + delete, a `cursor_overrides` strategy change, a resume from a hand-written `after` position. Then run the 12 test scenarios on the small fixture (see **Test Scenarios**), run `/evaluate-connector`, and only then the stress test (see **Test order**).
@@ -372,7 +372,9 @@ https://claude.ai/artifact/GhkQhLXsQFxPXWyd3A4NjR
 | What the SDK does with types, truncates and checkpoints; why the type rule is what it is | `docs/csdk-findings.md` |
 | Notes of the first-draft connectors | `docs/first-draft-notes/` |
 
-Open items: Mimer's native library cannot be redistributed yet; IRIS `MONEY` arrives as NULL; H2 `NUMERIC(38,38)` arrives as FLOAT; there is no IRIS scenario runner.
+Tables without a primary key are synced insert-only since 2026-12-04 (requirement 3; checked locally on the VM with `tests/csdk/keyless_check.py`, the edge verifiers and the 12 scenarios). That change is **not deployed to Fivetran yet**, so Snowflake still lacks those tables and the harness still expects them to be skipped until it is redeployed.
+
+Open items: Mimer's native library cannot be redistributed yet (Mimer's Linux downloads are behind an emailed 24-hour link and no licence text on redistribution was found, 2026-12-04); IRIS `MONEY` arrives as NULL; H2 `NUMERIC(38,38)` arrives as FLOAT; there is no IRIS scenario runner.
 
 ## Handoff / current state (2026-11-22)
 

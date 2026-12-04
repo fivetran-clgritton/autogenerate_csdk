@@ -76,17 +76,17 @@ def _get_declared_type(column: dict):
 
 def build_table_definition(spec: dict) -> dict:
     """
-    Build the schema() entry of one table: schema name, table name, primary key and column types.
+    Build the schema() entry of one table: schema name, table name, primary key (when it has one)
+    and column types.
     Args:
         spec: the table spec built by discover.
     Returns:
         A table definition dict for the SDK.
     """
-    definition = {
-        "schema": spec["schema"],
-        "table": spec["table"],
-        "primary_key": spec["primary_key"],
-    }
+    definition = {"schema": spec["schema"], "table": spec["table"]}
+    if spec["primary_key"]:
+        # A table without a key declares none: Fivetran then hashes the row into _fivetran_id.
+        definition["primary_key"] = spec["primary_key"]
     declared = {}
     for column in spec["columns"]:
         declared_type = _get_declared_type(column)

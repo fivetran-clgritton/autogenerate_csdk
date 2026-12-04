@@ -361,16 +361,15 @@ def _build_specs(selected: list, catalog: dict, settings: dict, is_verbose: bool
             skipped.append(f"{schema_name}.{table_name} (no columns in the catalog)")
             continue
         if not catalog["primary_keys"].get(key):
-            # Not supported yet: without a key, Fivetran hashes every value into _fivetran_id,
-            # which makes upserts slow and collapses rows that are exact duplicates.
+            # Synced without a key: Fivetran hashes every value into _fivetran_id, so the table
+            # is insert-only. See _report_keyless_tables.
             no_primary_key.append(f"{schema_name}.{table_name}")
-            continue
         spec = {
             "schema": schema_name,
             "table": table_name,
             "is_qualified": settings["is_qualified"],
             "columns": table_columns,
-            "primary_key": catalog["primary_keys"][key],
+            "primary_key": catalog["primary_keys"].get(key, []),
         }
         unkeyable = _find_unkeyable_columns(spec)
         if unkeyable:
@@ -401,19 +400,22 @@ def _format_table_list(names: list) -> str:
 
 def _report_skipped_tables(skipped: list, no_primary_key: list):
     """
-    Report skipped tables, one warning per kind (the dashboard keeps at most 10 per sync).
+    Report skipped tables and tables without a primary key, one warning per kind (the dashboard
+    keeps at most 10 per sync).
     Args:
-        skipped: names of tables skipped for any reason except a missing primary key.
-        no_primary_key: names of tables skipped for having no primary key.
+        skipped: names of tables skipped for any reason.
+        no_primary_key: names of the tables synced without a primary key.
     """
     if skipped:
         op.warning(f"{len(skipped)} tables skipped: {_format_table_list(skipped)}")
     if no_primary_key:
         op.warning(
-            f"{len(no_primary_key)} tables skipped because they have no primary key: "
-            f"{_format_table_list(no_primary_key)}"
+            f"{len(no_primary_key)} tables have no primary key and are synced insert-only: "
+            f"{_format_table_list(no_primary_key)}. A changed row arrives as a new row, deleted "
+            "rows are not removed, and Fivetran hashes every value of every row, which is slow on "
+            "large tables."
         )
-        log.info(f"Tables skipped for having no primary key: {', '.join(no_primary_key)}")
+        log.info(f"Tables synced without a primary key: {', '.join(no_primary_key)}")
 
 
 def discover(session: CubridSession, configuration: dict, is_verbose: bool = True) -> list:

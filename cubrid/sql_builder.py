@@ -191,7 +191,9 @@ def build_select_sql(
     spec: dict, order_columns: list, conditions: list, params: list, after, chunk_rows
 ) -> tuple:
     """
-    Build one SELECT of the table's columns, ordered, with an optional row limit.
+    Build one SELECT of the table's columns, ordered, with an optional row limit. A table without a
+    primary key has no unique order to continue from, so it gets no keyset condition and no row
+    limit: one query reads all its rows, ordered only by the cursor column (if any).
     Args:
         spec: the table spec built by discover.
         order_columns: the column specs to order by.
@@ -204,14 +206,16 @@ def build_select_sql(
     """
     query_params = list(params)
     where = list(conditions)
-    if after is not None:
+    is_keyless = not spec["primary_key"]
+    if after is not None and not is_keyless:
         where.append(_build_keyset_condition(order_columns, after, query_params))
     select_list = ", ".join(_build_select_expression(column) for column in spec["columns"])
     sql = f"SELECT {select_list} FROM {get_table_ref(spec)}"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    order_by = ", ".join(quote_identifier(column["name"]) for column in order_columns)
-    sql += f" ORDER BY {order_by}"
-    if chunk_rows:
+    if order_columns:
+        order_by = ", ".join(quote_identifier(column["name"]) for column in order_columns)
+        sql += f" ORDER BY {order_by}"
+    if chunk_rows and not is_keyless:
         sql += f" LIMIT {int(chunk_rows)}"
     return sql, query_params

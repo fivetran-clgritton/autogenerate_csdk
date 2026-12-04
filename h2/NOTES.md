@@ -34,7 +34,7 @@ every undeclared column from its values).
 ## Known limits
 
 - `NUMERIC(38,38)` is delivered as FLOAT.
-- Tables without a primary key are skipped (one dashboard warning).
+- Tables without a primary key are synced insert-only (one dashboard warning; decided 2026-12-04). Their rows are paged in `_ROWID_` order, the unique row id that H2 gives every table; `_ROWID_` is used only for ordering and is not delivered. No primary key is declared, so Fivetran hashes the row into `_fivetran_id`: exact duplicates merge, a changed row in an incremental table arrives as a new row, deletes are not seen (a full-reload table has neither limit). Check with `python tests/csdk/keyless_check.py` (see `tests/csdk/README.md`).
 - Rows deleted in the source stay in the destination until a full reload of the table (`cursor_overrides`); rows committed late with an old cursor value are missed.
 
 ## Maintaining

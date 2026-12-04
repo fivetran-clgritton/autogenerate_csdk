@@ -314,8 +314,8 @@ def writes_mid_stream(hook_path):
             "    log.info(f\"scenario 12: ran {len(spec_file['statements'])} statements on a second connection\")\n"
             "\n\n_HOOK = {'done': False}\n\n\ndef _read_rows("))
         # rows read so far by this _read_rows call (all its chunks); the hook fires between two batches of the open query
-        sub_any(files, "    layout = _build_row_layout(spec, order_columns)\n    while True:\n",
-                     "    layout = _build_row_layout(spec, order_columns)\n    rows_read = 0\n    while True:\n")
+        sub_any(files, "    is_keyless = not spec[\"primary_key\"]\n    while True:\n",
+                     "    is_keyless = not spec[\"primary_key\"]\n    rows_read = 0\n    while True:\n")
         sub_any(files, "            row_count += len(batch)\n",
                      "            row_count += len(batch)\n"
                      "            rows_read += len(batch)\n"

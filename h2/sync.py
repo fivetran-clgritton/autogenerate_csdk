@@ -15,7 +15,7 @@ from fivetran_connector_sdk import Operations as op
 from connection import H2Session, close_statement, query, start_query
 
 # For the constants shared by more than one module
-from constants import BINARY_TYPES, JDBC_FIRST_INDEX
+from constants import BINARY_TYPES, JDBC_FIRST_INDEX, ROW_ID_COLUMN
 
 # For building SQL text and quoting identifiers
 from sql_builder import (
@@ -24,6 +24,7 @@ from sql_builder import (
     build_param_expr,
     get_table_key,
     get_table_ref,
+    quote_column,
     quote_identifier,
 )
 
@@ -56,18 +57,29 @@ def _build_row_layout(spec: dict) -> dict:
     Args:
         spec: the table spec built by discover.
     Returns:
-        A dict with 'order_columns' (the primary-key column specs), 'names', 'converters',
-        'is_binary' (per column), 'key_positions' and 'key_is_binary' (per key column).
+        A dict with 'order_columns' (the primary-key column specs, or the row id _ROWID_ when the
+        table has no primary key), 'names', 'converters', 'is_binary' (per selected value),
+        'key_positions' and 'key_is_binary' (per order column).
     """
     columns = spec["columns"]
-    order_columns = [_find_column(spec, name) for name in spec["primary_key"]]
+    if spec["primary_key"]:
+        order_columns = [_find_column(spec, name) for name in spec["primary_key"]]
+    else:
+        order_columns = [ROW_ID_COLUMN]
     names = [column["name"] for column in columns]
+    is_binary = [column["type"] in BINARY_TYPES for column in columns]
+    # The row id is not one of the columns: it is selected after them, only for the keyset
+    # position, and convert_row ignores it.
+    key_positions = [
+        len(names) if column.get("is_row_id") else names.index(column["name"])
+        for column in order_columns
+    ]
     return {
         "order_columns": order_columns,
         "names": names,
         "converters": [get_converter(column) for column in columns],
-        "is_binary": [column["type"] in BINARY_TYPES for column in columns],
-        "key_positions": [names.index(column["name"]) for column in order_columns],
+        "is_binary": is_binary + [False] * sum(1 for c in order_columns if c.get("is_row_id")),
+        "key_positions": key_positions,
         "key_is_binary": [column["type"] in BINARY_TYPES for column in order_columns],
     }
 
@@ -92,11 +104,15 @@ def _build_batch_query(
     query_params = list(params)
     if after is not None:
         where.append(build_keyset_condition(layout["order_columns"], after, query_params))
-    select_list = ", ".join(quote_identifier(name) for name in layout["names"])
+    select_items = [quote_identifier(name) for name in layout["names"]]
+    select_items += [
+        column["name"] for column in layout["order_columns"] if column.get("is_row_id")
+    ]
+    select_list = ", ".join(select_items)
     sql = f"SELECT {select_list} FROM {get_table_ref(spec)}{hint}"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    order_by = ", ".join(quote_identifier(column["name"]) for column in layout["order_columns"])
+    order_by = ", ".join(quote_column(column) for column in layout["order_columns"])
     return f"{sql} ORDER BY {order_by} LIMIT {spec['batch_size']}", query_params
 
 

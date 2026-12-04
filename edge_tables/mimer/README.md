@@ -29,7 +29,7 @@ without `MIMERAPI_PATH` on the VM. The verifier adds two rows to `ts9cur`; re-ru
 | `typesdemo` | 2 | `id` / `updated_at` NULL in both rows | Every column type: SMALLINT/INTEGER/BIGINT, DECIMAL(10,2), (38,10), (45,5), NUMERIC, DOUBLE PRECISION, REAL, FLOAT(10), FLOAT(30), CHAR, VARCHAR, NCHAR, NVARCHAR, CLOB, NCLOB, BINARY, VARBINARY, BLOB, DATE, TIME(0/3/9), TIMESTAMP(3/6/9), BOOLEAN, both INTERVAL kinds, BUILTIN.UUID. Row 1 ordinary values, row 2 extremes (DOUBLE 1.5e300, DECIMAL(45,5) maximum, BIGINT max, year 9999) and NULLs. The NULL cursor means both rows are re-sent every sync (NULL-cursor pass). |
 | `strpk` | 12 | NVARCHAR(100) / `updated_at` with ties | String key with mixed case (`Alpha`, `alpha`, `ALPHA`), unicode, CJK, emoji, leading and inner spaces, quote, comma and semicolon. |
 | `compositepk` | 12 | (VARCHAR region, INT seq) / `updated_at` | Composite key (also `north` vs `North`), three-column keyset position. |
-| `nopk` | 4 | none | Must be skipped with exactly one `op.warning`; includes exact duplicate rows. |
+| `nopk` | 4 | none | Synced insert-only with exactly one `op.warning`; includes exact duplicate rows (3 rows arrive). |
 | `t9` | 3 | `id`, no cursor column | Full reload (deferred truncate) with TIMESTAMP(9), UUID and DATE columns. |
 | `ts9cur` | 6 | `id` / `updated_at` TIMESTAMP(9) | Nanosecond cursor: rows 1-3 share one microsecond (100/200/300 ns), rows 4-6 differ by 1 ns. The delivered datetime is truncated to microseconds, so the connector must keep the exact text as its position. |
 | `uuidpk` | 5 | BUILTIN.UUID, no cursor | UUID primary key, full reload, resume bound with `BUILTIN.UUID_FROM_TEXT(?)`. |
@@ -39,9 +39,9 @@ without `MIMERAPI_PATH` on the VM. The verifier adds two rows to `ts9cur`; re-ru
 
 ## What the verifier checks
 
-1. First sync of all ten tables from empty state: success, 70 upserts (every row of the nine syncable tables), exactly one
-   "tables skipped because they have no primary key: FTTest.nopk" warning, no `nopk` destination table, every row of
-   every table equal to the source field by field (type-aware: DECIMAL(45) and FLOAT(30) arrive as strings, FLOAT(10) as
+1. First sync of all ten tables from empty state: success, 74 upserts (every row of the ten tables), exactly one
+   "tables have no primary key and are synced insert-only: FTTest.nopk" warning, `nopk` delivered with 3 rows (its two exact
+   duplicates merge), every row of every other table equal to the source field by field (type-aware: DECIMAL(45) and FLOAT(30) arrive as strings, FLOAT(10) as
    DOUBLE, TIME as ISO text, BOOLEAN from 0/1, UUID and INTERVAL as text), LOB lengths and SHA-256 equal to the values
    the build script wrote.
 2. Resume from hand-written `after` positions: `ts9cur` (nanosecond tie), `ties` (string key), `compositepk`

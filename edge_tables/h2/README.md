@@ -22,7 +22,7 @@ fixture) and only reads `PUBLIC`.
 |---|---|---|
 | TYPESDEMO | 10 | Every H2 column type with edge values (max/min integers, 40-digit NUMERIC, DECFLOAT 1.5E+300, -0.0001, 0.0000001, DST-gap timestamp 2024-03-10 02:30:00.123456, nanosecond fraction, year 0001, 9999-12-31, +02:00 zone, Infinity/-Infinity/NaN, multibyte UTF-8, empty strings/binary, JSON, ARRAY, ROW, ENUM, UUID, INTERVAL, TIME [WITH TIME ZONE], GEOMETRY, JAVA_OBJECT, BLOB, CLOB). Nullable `UPDATED_AT` cursor with 3 NULL rows (ids 6, 9, 10): NULL rows re-sent every sync; LOB batch limits. |
 | COMPOSITEPK | 12 | 3-column key (VARCHAR, VARCHAR, INT) with `EU/eu/Eu`, `a/A`, `e/é`, CJK values: keyset paging on a composite key, case-sensitive key comparison |
-| NOPK | 3 | No primary key: skipped with exactly one warning (and rows that are exact duplicates) |
+| NOPK | 3 | No primary key: synced insert-only with exactly one warning; the exact duplicate merges (2 rows arrive) |
 | "MixedCase" | 4 | Quoted mixed-case table and columns (`"Key"`, `"Some Col"`, `"Value"`, `"Updated_At"`), case-sensitive string key `k1`/`K1`; `cursor_overrides` target (`fttest.mixedcase=Some Col`) |
 | NUMTEST | 4 | NUMERIC/DECIMAL precision and scale: (10,2), (18,0), (38,10), (38,38) declared DECIMAL; (39,0), (50,10) and bare NUMERIC delivered as STRING; FLOAT; negative and zero values |
 | TIES | 11 | Cursor values tied in groups of 3 (ids 1-3, 4-6, 7-9, 10-11): tie handling at the `>=` boundary, multi-batch paging (use a scratch copy with a batch size of 2) |

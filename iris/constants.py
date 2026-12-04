@@ -7,3 +7,7 @@ TIMESTAMP_TYPES = {"timestamp", "datetime"}
 DATE_TYPES = {"date"}
 TIME_TYPES = {"time"}
 DECIMAL_TYPES = {"numeric", "decimal"}
+
+# IRIS: every SQL table has a unique row id, %ID. A table without a primary key is read in %ID
+# order with keyset paging, but %ID is never delivered or declared as a key.
+ROW_ID_COLUMN = {"name": "%ID", "type": "bigint", "nullable": False, "is_row_id": True}

@@ -36,7 +36,7 @@ every undeclared column from its values).
 - Zero dates (`0000-00-00`) read as NULL through `getString`; no data value makes the connector fail, so a failure-midway test against the real Fivetran runtime was not run (local fault injection only).
 - The database charset is iso88591 and some seeded text holds UTF-8 bytes, which read back garbled (see `docs/first-draft-notes/cubrid.md`).
 - `fivetran deploy` prints a 60 s read timeout at the setup test; the package still goes live (check the connection's package id through the API). Cause not explained.
-- Tables without a primary key are skipped (one dashboard warning).
+- Tables without a primary key are synced insert-only (one dashboard warning; decided 2026-12-04). Without a unique order to continue from, a keyless table is read with one query, ordered by the cursor column when it has one, instead of in chunks. No primary key is declared, so Fivetran hashes the row into `_fivetran_id`: exact duplicates merge, a changed row in an incremental table arrives as a new row, deletes are not seen (a full-reload table has neither limit). Check with `python tests/csdk/keyless_check.py` (see `tests/csdk/README.md`).
 - Rows deleted in the source stay in the destination until a full reload of the table (`cursor_overrides`); rows committed late with an old cursor value are missed.
 
 ## Maintaining

@@ -55,11 +55,11 @@ inside the upsert loop. All four then resume and end with source equal to destin
 
 | Database | 12 scenarios | Edge tables | Edge sync check |
 |---|---|---|---|
-| Exasol | 12 of 12 pass (5 and 12 with known gaps) | TYPESDEMO, STRPK, COMPOSITEPK, NOPK, `odd "name" {x}`, Collide, COLLIDE, COLCOLLIDE | 33 of 33 |
+| Exasol | 12 of 12 pass (5 and 12 with known gaps) | TYPESDEMO, STRPK, COMPOSITEPK, NOPK, `odd "name" {x}`, Collide, COLLIDE, COLCOLLIDE | 34 of 34 (2026-12-04, with NOPK synced) |
 | H2 | 12 of 12 pass (5 and 12 with known gaps) | TYPESDEMO, COMPOSITEPK, NOPK, "MixedCase", NUMTEST, TIES, CUSTIDX | all values equal, bar the SDK findings below |
-| CUBRID | 12 of 12 pass (5 and 12 with known gaps) | typesdemo, strpk, compositepk, nopk, fullreload, batchtest, unicodepk, binkey, charsets, enumpk | 54 of 55; one connector finding (BIGINT at +-2^63) |
-| Mimer | 12 of 12 pass (5 and 12 with known gaps) | typesdemo, strpk, compositepk, nopk, t9, ts9cur, uuidpk, uq, lobtest, ties | 22 of 22 |
-| IRIS | no scenario runner yet | typesdemo, typeguess, strguess, compositepk, nopk, coll_ide, coll-ide, colcoll, CamelCase, camel_case | 11 tables synced, nopk skipped with one warning |
+| CUBRID | 12 of 12 pass (5 and 12 with known gaps) | typesdemo, strpk, compositepk, nopk, fullreload, batchtest, unicodepk, binkey, charsets, enumpk | 56 of 56 on 2026-12-04 (NOPK synced; earlier 54 of 55 with the BIGINT finding) |
+| Mimer | 12 of 12 pass (5 and 12 with known gaps) | typesdemo, strpk, compositepk, nopk, t9, ts9cur, uuidpk, uq, lobtest, ties | 22 of 22 (2026-12-04, with nopk synced) |
+| IRIS | no scenario runner yet | typesdemo, typeguess, strguess, compositepk, nopk, coll_ide, coll-ide, colcoll, CamelCase, camel_case | 11 tables synced; nopk is now synced too (insert-only, one warning; `tests/csdk/keyless_check.py`) |
 
 Known gaps (the same in every database, by design of a cursor-based sync): hard deletes are not seen by incremental tables (scenario 5), and rows
 committed late with an old cursor value are missed (scenario 12). Both are documented in each connector's README.

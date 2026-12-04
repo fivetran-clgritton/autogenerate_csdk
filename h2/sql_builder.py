@@ -20,6 +20,17 @@ def quote_identifier(identifier: str) -> str:
     return '"' + identifier.replace('"', '""') + '"'
 
 
+def quote_column(column: dict) -> str:
+    """
+    Quote a column name for SQL; the row id _ROWID_ is a pseudo-column and is written as it is.
+    Args:
+        column: the column spec.
+    Returns:
+        The SQL text of the column.
+    """
+    return column["name"] if column.get("is_row_id") else quote_identifier(column["name"])
+
+
 def get_table_ref(spec: dict) -> str:
     """
     Build the quoted schema.table reference of a table for use in SQL.
@@ -118,10 +129,10 @@ def _build_keyset_clause(order_columns: list, after: list, index: int) -> tuple:
     """
     parts, clause_params = [], []
     for earlier, value in zip(order_columns[:index], after[:index]):
-        parts.append(f"{quote_identifier(earlier['name'])} = {build_param_expr(earlier)}")
+        parts.append(f"{quote_column(earlier)} = {build_param_expr(earlier)}")
         clause_params.append(build_param(earlier, value))
     column = order_columns[index]
-    parts.append(f"{quote_identifier(column['name'])} > {build_param_expr(column)}")
+    parts.append(f"{quote_column(column)} > {build_param_expr(column)}")
     clause_params.append(build_param(column, after[index]))
     return "(" + " AND ".join(parts) + ")", clause_params
 
@@ -149,8 +160,6 @@ def build_keyset_condition(order_columns: list, after: list, params: list) -> st
     if len(order_columns) > 1:
         first = order_columns[0]
         own_params.insert(0, build_param(first, after[0]))
-        condition = (
-            f"({quote_identifier(first['name'])} >= {build_param_expr(first)} AND {condition})"
-        )
+        condition = f"({quote_column(first)} >= {build_param_expr(first)} AND {condition})"
     params.extend(own_params)
     return condition

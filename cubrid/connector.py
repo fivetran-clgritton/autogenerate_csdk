@@ -5,7 +5,7 @@
 Discovers tables, columns and primary keys from the CUBRID catalog (db_class, db_attribute,
 db_index, db_index_key) and picks a strategy per table:
 
-- Incremental: the table has a primary key and a usable cursor column (configurable, default
+- Incremental: the table has a usable cursor column (configurable, default
   `updated_at`).
   - The first sync reads the whole table in primary-key order and then stores the cursor's maximum,
     captured before the read started, as the cursor value. CUBRID's default sort buffer is 2 MB,
@@ -14,7 +14,7 @@ db_index, db_index_key) and picks a strategy per table:
   - Later syncs read `cursor >= last value` ordered by (cursor, primary key): one query whose sort
     covers only the rows changed since the last sync. Rows whose cursor is NULL are re-read every
     sync, so they are never lost.
-- Full reload: tables with a primary key but no usable cursor. Deferred truncate, then upsert every
+- Full reload: tables with no usable cursor. Deferred truncate, then upsert every
   row in primary-key order, so a failed sync deletes nothing.
 
 Rows are streamed through the JDBC driver's fetch size (the server holds the result; the client
@@ -27,9 +27,12 @@ errors. A query is retried only before its first row is delivered (on a new conn
 is skipped or sent twice; a failure in the middle of a result set fails the sync, and the next sync
 resumes from the last checkpoint. Bad credentials fail at once.
 
-Tables without a primary key are skipped (with a dashboard warning listing them). Without a key,
-Fivetran hashes every value into `_fivetran_id`, which makes upserts slow and collapses rows that
-are exact duplicates.
+Tables without a primary key are synced too, insert-only (with a dashboard warning listing them).
+Fivetran hashes every value of a row into `_fivetran_id`, so in an incremental sync a changed row
+arrives as a new row and a deleted row is not removed, rows that are exact duplicates merge into
+one, and the hashing is slow on large tables. A table without a cursor column is reloaded in full.
+Without a unique order to continue after, such a table is read with one query (ordered by the
+cursor column, if any) instead of in chunks.
 
 The connector talks to the CUBRID JDBC driver through JPype rather than jaydebeapi: jaydebeapi's
 converters corrupt values (timestamps with milliseconds below 100 are shifted, NUMERIC values with

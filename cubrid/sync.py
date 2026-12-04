@@ -217,6 +217,7 @@ def _read_rows(
             queries.
     """
     layout = _build_row_layout(spec, order_columns)
+    is_keyless = not spec["primary_key"]
     while True:
         sql, query_params = build_select_sql(
             spec, order_columns, conditions, params, after, chunk_rows
@@ -228,7 +229,7 @@ def _read_rows(
             position = batch[-1][1]
             yield from batch
 
-        if not chunk_rows or row_count < chunk_rows:
+        if is_keyless or not chunk_rows or row_count < chunk_rows:
             return
         if position == after:
             raise RuntimeError(
@@ -439,9 +440,14 @@ def _sync_incremental(session: CubridSession, spec: dict, table_state: dict, sta
     # >= (not >) so rows sharing the cursor value are never skipped, including rows written at that
     # value after the previous sync. Re-reads are harmless: upserts are keyed on the primary key.
     params = []
-    cursor_sql = build_value_sql(cursor, table_state["cursor"], params)
-    conditions = [f"{quote_identifier(cursor['name'])} >= {cursor_sql}"]
     after = table_state.get("after")
+    cursor_value = table_state["cursor"]
+    if after is not None and not spec["primary_key"]:
+        # No key to continue after: restart at the cursor value reached before the interruption.
+        # Rows read again get the same _fivetran_id, so they do not duplicate.
+        cursor_value = after[0]
+    cursor_sql = build_value_sql(cursor, cursor_value, params)
+    conditions = [f"{quote_identifier(cursor['name'])} >= {cursor_sql}"]
     if after is not None:
         # Resume exactly after the last (cursor, primary key) delivered before the interruption.
         # Log only the cursor value: primary-key values can be personal data.
