@@ -30,6 +30,14 @@ class SourceTable:
         return f"{self.schema}.{self.table}"
 
 
+def primary_key_of(definition: dict) -> list:
+    """The primary key columns of a table definition from the connector's schema().
+
+    A table the connector syncs without a key (insert-only) has no "primary_key" entry at all.
+    """
+    return list(definition.get("primary_key") or [])
+
+
 def prestart_jvm(config_paths: list):
     """Start one JVM whose classpath holds every JDBC jar the given source configs name.
 
@@ -104,9 +112,7 @@ class LiveSource:
             columns = self.reader.columns(schema, table)
             self._types[f"{schema}.{table}"] = dict(columns)
             self._tables.append(
-                SourceTable(
-                    schema, table, [c for c, _ in columns], list(definition["primary_key"])
-                )
+                SourceTable(schema, table, [c for c, _ in columns], primary_key_of(definition))
             )
 
     def close(self):

@@ -43,6 +43,8 @@ distinct source row is missing in Snowflake, or a row is in Snowflake twice. WAR
 rows that are not in the source, which is what an insert-only table does after a source row is
 updated or deleted (the old version stays); the count is reported. Count differences are not a
 failure for these tables. Without a keyless table in the deployed connector, nothing changes.
+(A table the connector syncs without a key has no `primary_key` entry in its `schema()` output;
+`sources.primary_key_of` treats that as an empty key.)
 
 Results per table: **PASS**, **FAIL** (missing table or column, count differs, missing, extra,
 changed or duplicate rows), **WARN** (compared by count only because the table is larger than
