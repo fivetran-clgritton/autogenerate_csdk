@@ -175,7 +175,7 @@ class Runner:
         """Copy every connector module (and drivers/) into the project directory, applying the patch if any."""
         files = {}
         for name in sorted(os.listdir(HERE)):
-            if name.endswith(".py") and name != os.path.basename(__file__):
+            if name.endswith(".py") and not name.startswith(".") and name != os.path.basename(__file__):
                 with open(os.path.join(HERE, name)) as f:
                     files[name] = f.read()
         if patch:

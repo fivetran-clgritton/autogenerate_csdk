@@ -145,7 +145,7 @@ class Runner:
         """Copy every connector module (and drivers/) into the project directory, applying the patch if any."""
         files = {}
         for name in sorted(os.listdir(HERE)):
-            if name.endswith(".py") and name != os.path.basename(__file__):
+            if name.endswith(".py") and not name.startswith(".") and name != os.path.basename(__file__):
                 with open(os.path.join(HERE, name)) as f:
                     files[name] = f.read()
         if patch:
@@ -530,8 +530,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", required=True, help="scratch config with host, port, database, username, password, jar_path")
     parser.add_argument("--work", required=True, help="work directory (recreated)")
+    parser.add_argument("--rebuild-fixture", action="store_true",
+                        help="only rebuild the fixture tables (customers, orders) from the seeded tables, then exit")
     args = parser.parse_args()
     r = Runner(args.config, args.work)
+    if args.rebuild_fixture:
+        r.build_fixture()
+        print("fixture rebuilt")
+        return
     try:
         run(r)
     finally:

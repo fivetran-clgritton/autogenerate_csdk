@@ -64,6 +64,17 @@ inside the upsert loop. All four then resume and end with source equal to destin
 Known gaps (the same in every database, by design of a cursor-based sync): hard deletes are not seen by incremental tables (scenario 5), and rows
 committed late with an old cursor value are missed (scenario 12). Both are documented in each connector's README.
 
+## Results, 2026-12-04 (rewritten, split connectors from this repo, VM, SDK 3.1.2 local tester)
+
+| Database | 12 scenarios |
+|---|---|
+| Exasol | 12 of 12 pass (5 and 12 known gaps), 68 s |
+| H2 | 12 of 12 pass (5 and 12 known gaps), 94 s |
+| CUBRID | 12 of 12 pass (5 and 12 known gaps), 72 s |
+| Mimer | 12 of 12 pass (5 and 12 known gaps), 58 s |
+
+Same verdicts as the run of 2026-12-02 on the earlier versions. After each run the fixture was rebuilt (`<db>/scenarios.py --rebuild-fixture`; Mimer `--fixture-only`): `customers` 1,000 and `orders` 10,000 rows in all four.
+
 ## Findings from this run (connector code left unchanged; none of these is fixed yet)
 
 1. **BIGINT at +-2^63 is typed FLOAT** (H2: the minimum value; CUBRID: both limits; IRIS: the int64 minimum). Cause: the connector leaves integer columns

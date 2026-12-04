@@ -47,7 +47,7 @@ def copy_connector(source_dir, dest):
     """Copy every connector module, requirements.txt and drivers/ from source_dir into dest."""
     for name in sorted(os.listdir(source_dir)):
         path = os.path.join(source_dir, name)
-        if (name.endswith(".py") and name != "scenarios.py") or name == "requirements.txt":
+        if (name.endswith(".py") and not name.startswith(".") and name != "scenarios.py") or name == "requirements.txt":
             shutil.copy(path, dest)
         elif name == "drivers" and os.path.isdir(path):
             shutil.copytree(path, os.path.join(dest, name), dirs_exist_ok=True)
